@@ -85,11 +85,13 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
 
 3. **Signed State & Resilient Post-Login Return (`lib/meta/oauth-state.js`)**:
    - Generates signed state token containing `{ organizationId, userId, platform, returnTo, popup, iat, exp, nonce }` verified with HMAC-SHA256 (`signature`). Because the state payload is signed and validated directly from the `state` query parameter, cross-site cookie drops (due to browser SameSite restrictions on redirect) never cause `401 Unauthorized` errors.
-   - Dual-channel client notification:
+   - Popup window named `'rawreply_oauth_popup'` (`width=600,height=740,scrollbars=yes,resizable=yes`) with `popup=1` signed state.
+   - Tri-channel client notification:
+     - Dispatches on `new BroadcastChannel('rawreply_oauth')` for instant same-origin communication across tabs/popups.
      - Sets `localStorage.setItem('rawreply_oauth_complete', JSON.stringify({ ts: Date.now(), platform, success: true }))` to trigger the parent tab's `storage` event listener even when `window.opener` is severed.
      - Sends `window.opener?.postMessage({ type: 'META_OAUTH_COMPLETE', success: true, platform }, '*')`.
-     - Attempts `window.close()`.
-     - If the opener is severed or the window was not opened as a popup, renders a clean success card with a "Return to Dashboard" button and an automatic `window.location.replace('/dashboard/accounts?connected=1')` redirect after 1.5 seconds.
+   - The parent dashboard tab listens across all 3 channels, refreshes accounts and overview data immediately, and actively closes `popupRef.current?.close()` using its opener handle.
+   - The popup executes `attemptClose()` and never auto-redirects to `/dashboard`, keeping the user on their original dashboard tab without nesting `/dashboard` inside the popup.
 
 4. **Automation Platform Isolation**:
    - Active automations strictly filter by account and platform: Instagram automations (`platform = 'instagram'`) and Facebook Page automations (`platform = 'facebook_page'` / `facebook`) execute through their respective Graph API endpoints and webhook channels without cross-contamination.

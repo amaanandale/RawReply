@@ -114,7 +114,7 @@ RawReply uses a refined neutral SaaS palette with a distinctive primary brand ac
 - **Dual Connection Actions**:
   - **Continue with Instagram**: Primary emerald button (`bg-emerald-600 hover:bg-emerald-700 text-white`) triggering Meta Unified Login with Instagram onboarding (`/api/auth/meta/authorize?platform=instagram&popup=1` -> `https://www.facebook.com/dialog/oauth` with `config_id: process.env.META_CONFIG_ID || '3069610816721440'`, `prompt=login`, `override_default_response_type=true`, and no conflicting scope or Instagram App ID).
   - **Continue with Facebook**: Clean emerald-accent outline button triggering Facebook Page OAuth (`/api/auth/meta/authorize?platform=facebook&popup=1` -> `https://www.facebook.com/dialog/oauth` with redirect to `/api/auth/facebook/callback`).
-  - Both open in a 600x740 popup. State is verified directly via an HMAC-SHA256 signed state token (bypassing SameSite cookie drops). On completion, the callback simultaneously sets `localStorage.setItem('rawreply_oauth_complete', ...)` and fires `window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: true }, '*')`, closes the popup, and provides an automatic 1.5s fallback redirect (`/dashboard/accounts?connected=1`) with a manual "Return to Dashboard" button.
+  - Both open in a 600x740 popup (`rawreply_oauth_popup`, `width=600,height=740,scrollbars=yes,resizable=yes`). State is verified directly via an HMAC-SHA256 signed state token (bypassing SameSite cookie drops). On completion, the callback dispatches across BroadcastChannel (`rawreply_oauth`), localStorage (`rawreply_oauth_complete`), and window.opener.postMessage, while the parent dashboard tab immediately closes the popup via `popupRef.current?.close()` and re-fetches account and overview data. The popup never redirects to `/dashboard` inside itself.
 - **Webhook Verification**:
   - "Verify Webhooks" button on each account card triggers `/api/accounts/subscribe-webhooks` to confirm Meta Graph API delivers `comments` and `messages` events.
 - **Instagram Professional Setup Guide**:
@@ -339,18 +339,19 @@ Callback: /api/auth/meta/callback                    Callback: /api/auth/faceboo
                    (platform: 'instagram' or 'facebook_page')
                                        │
                                        ▼
-                 Callback executes multi-channel completion:
-                 1. localStorage.setItem('rawreply_oauth_complete', ...)
-                 2. window.opener.postMessage({ type: 'META_OAUTH_COMPLETE' }, '*')
-                 3. window.close()
-                 4. Fallback redirect after 1.5s if opener severed
+                 Callback executes tri-channel completion:
+                 1. BroadcastChannel('rawreply_oauth').postMessage(...)
+                 2. localStorage.setItem('rawreply_oauth_complete', ...)
+                 3. window.opener?.postMessage({ type: 'META_OAUTH_COMPLETE' }, '*')
+                 4. window.close() (immediate & timer; no /dashboard redirect)
                                        │
                                        ▼
                  Parent window (accounts-client / overview)
-                 Listener catches localStorage OR postMessage event:
-                 1. Displays green success banner
-                 2. Calls refreshOverview() & fetchMedia()
-                 3. Re-hydrates UI in-place (no full-page refresh)
+                 Listener catches BroadcastChannel, localStorage, or postMessage:
+                 1. Actively closes popupRef.current?.close()
+                 2. Displays green success banner
+                 3. Calls refreshOverview() & fetchMedia()
+                 4. Re-hydrates UI in-place (keeps user on dashboard tab)
 ```
 
 ### 2. Loading & Skeleton Patterns

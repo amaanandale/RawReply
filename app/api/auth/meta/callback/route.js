@@ -52,15 +52,14 @@ export async function GET(req) {
 
   /**
    * Returns a polished HTML page that:
-   * 1. Writes localStorage.setItem('rawreply_oauth_complete', JSON.stringify({ ts: Date.now(), platform, success }))
-   *    and calls window.opener?.postMessage({ type: 'META_OAUTH_COMPLETE', success }, '*') so the parent tab refreshes immediately.
-   * 2. Attempts window.close(), and if the browser blocks closing or window.opener is null (same-tab redirect),
-   *    shows the green "Instagram Connected!" card with a "Return to Dashboard" button and auto-redirects after 1.5s if !window.opener.
+   * 1. Broadcasts completion via BroadcastChannel('rawreply_oauth'), localStorage, and window.opener.postMessage
+   *    so the original RawReply dashboard tab updates immediately.
+   * 2. Attempts window.close() immediately (and on timer), closing the popup automatically.
+   * 3. NEVER redirects or loads /dashboard inside the popup window.
    */
   function popupResponse({ success, username, platform = "instagram", error, accessTokenToSync }) {
     const isFb = platform === "facebook" || platform === "facebook_page";
     const platformLabel = isFb ? "Facebook Page" : "Instagram";
-    const targetUrl = `${appUrl}/dashboard/accounts?connected=1`;
 
     const html = `<!DOCTYPE html>
 <html>
@@ -148,15 +147,12 @@ export async function GET(req) {
     .btn-primary:hover {
       background: #047857;
     }
-    .link {
-      display: inline-block;
-      margin-top: 0.875rem;
-      font-size: 0.75rem;
+    .subtext {
+      margin-top: 1rem;
+      font-size: 0.8125rem;
       color: #64748b;
-      text-decoration: underline;
-      cursor: pointer;
+      line-height: 1.4;
     }
-    .link:hover { color: #0f172a; }
   </style>
 </head>
 <body>
@@ -170,8 +166,8 @@ export async function GET(req) {
       <h2>${platformLabel} Connected!</h2>
       <p>Your ${isFb ? "Facebook Page" : "Instagram Professional account"} was connected successfully.</p>
       ${username ? `<div class="badge">${isFb ? username : "@" + username}</div>` : ""}
-      <button class="btn btn-primary" onclick="handleDashboard()">Return to Dashboard</button>
-      <a class="link" onclick="handleClose()">Close Window</a>
+      <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
+      <p class="subtext">You can safely close this window. Your dashboard tab is already updated.</p>
     ` : `
       <div class="icon icon-error">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -182,54 +178,53 @@ export async function GET(req) {
       </div>
       <h2>Connection Incomplete</h2>
       <p>${error || "Failed to complete connection. Please try again."}</p>
-      <button class="btn btn-primary" onclick="handleDashboard()">Return to Dashboard</button>
-      <a class="link" onclick="handleClose()">Close Window</a>
+      <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
+      <p class="subtext">Please close this window and try connecting again.</p>
     `}
   </div>
 
   <script>
-    var targetUrl = "${targetUrl}";
-    var hasOpener = false;
+    var payload = {
+      type: "META_OAUTH_COMPLETE",
+      success: ${success ? "true" : "false"},
+      platform: "${platform}",
+      username: ${JSON.stringify(username || null)},
+      error: ${JSON.stringify(error || null)},
+      ts: Date.now()
+    };
 
-    // 1. Write localStorage event (always reaches parent window across tabs and instances)
+    // 1. BroadcastChannel (highest reliability between tabs/popups of the same origin)
     try {
-      localStorage.setItem('rawreply_oauth_complete', JSON.stringify({
-        ts: Date.now(),
-        platform: "${platform}",
-        success: ${success ? "true" : "false"},
-        username: ${JSON.stringify(username || null)}
-      }));
-    } catch(e) {}
-
-    // 2. Call window.opener?.postMessage
-    try {
-      if (window.opener && typeof window.opener.postMessage === 'function') {
-        hasOpener = true;
-        window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: ${success ? "true" : "false"}, platform: "${platform}", username: ${JSON.stringify(username || null)} }, '*');
+      if (typeof BroadcastChannel !== "undefined") {
+        var bc = new BroadcastChannel("rawreply_oauth");
+        bc.postMessage(payload);
+        bc.close();
       }
     } catch(e) {}
 
-    // 3. Attempt window.close() if opener exists
-    if (hasOpener) {
+    // 2. localStorage (reaches parent window across all tabs and opener states)
+    try {
+      localStorage.setItem("rawreply_oauth_complete", JSON.stringify(payload));
+    } catch(e) {}
+
+    // 3. postMessage to window.opener if accessible
+    try {
+      if (window.opener && typeof window.opener.postMessage === "function") {
+        window.opener.postMessage(payload, "*");
+      }
+    } catch(e) {}
+
+    // 4. Attempt automatic self-closing
+    function attemptClose() {
       try { window.close(); } catch(e) {}
     }
 
-    // 4. If !window.opener (same-tab redirect), auto-redirect after 1.5s
-    if (!hasOpener) {
-      setTimeout(function() {
-        window.location.replace(targetUrl);
-      }, 1500);
-    }
+    attemptClose();
+    setTimeout(attemptClose, 250);
+    setTimeout(attemptClose, 800);
 
     function handleClose() {
-      try { window.close(); } catch(e) {}
-      setTimeout(function() {
-        window.location.replace(targetUrl);
-      }, 300);
-    }
-
-    function handleDashboard() {
-      window.location.replace(targetUrl);
+      attemptClose();
     }
   </script>
 </body>
@@ -262,16 +257,25 @@ export async function GET(req) {
       })
     );
 
-    // Try to detect popup from cookie before state validation (best effort)
-    try {
-      const cv = req.cookies?.get?.(STATE_COOKIE_NAME)?.value;
-      if (cv) {
-        const raw = Buffer.from(cv, "base64url").toString("utf8");
-        const { payload } = JSON.parse(raw);
-        const parsed = JSON.parse(payload);
+    // Try to detect popup from signed stateParam or cookie before state validation (best effort)
+    if (stateParam && stateParam.includes(".")) {
+      try {
+        const [pb64] = stateParam.split(".");
+        const parsed = JSON.parse(Buffer.from(pb64, "base64url").toString("utf8"));
         if (parsed.popup) isPopupFlow = true;
-      }
-    } catch {}
+      } catch {}
+    }
+    if (!isPopupFlow) {
+      try {
+        const cv = req.cookies?.get?.(STATE_COOKIE_NAME)?.value;
+        if (cv) {
+          const raw = Buffer.from(cv, "base64url").toString("utf8");
+          const { payload } = JSON.parse(raw);
+          const parsed = JSON.parse(payload);
+          if (parsed.popup) isPopupFlow = true;
+        }
+      } catch {}
+    }
 
     if (isPopupFlow) {
       return popupResponse({

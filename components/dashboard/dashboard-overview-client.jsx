@@ -51,6 +51,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
   const [mediaFilter, setMediaFilter] = React.useState("all"); // 'all' | 'video' | 'image'
   const [isDisconnecting, setIsDisconnecting] = React.useState(false);
   const popupRef = React.useRef(null);
+  const lastProcessedRef = React.useRef(0);
   const [actionNotice, setActionNotice] = React.useState(
     successParam === "connected"
       ? {
@@ -107,7 +108,11 @@ export function DashboardOverviewClient({ initialOverviewData }) {
   // Open OAuth in a popup window
   const handleConnectPopup = React.useCallback((platform = "instagram") => {
     const url = `/api/auth/meta/authorize?platform=${platform}&returnTo=/dashboard&popup=1`;
-    const popup = window.open(url, "rawreply_oauth", "width=600,height=740,left=200,top=100,toolbar=no,menubar=no");
+    const popup = window.open(
+      url,
+      "rawreply_oauth_popup",
+      "width=600,height=740,scrollbars=yes,resizable=yes"
+    );
     popupRef.current = popup;
 
     const pollTimer = setInterval(() => {
@@ -120,13 +125,22 @@ export function DashboardOverviewClient({ initialOverviewData }) {
     }, 500);
   }, [refreshOverview, router]);
 
-  // Listen for OAuth completion via postMessage AND localStorage (immune to severed openers)
+  // Listen for OAuth completion via postMessage, localStorage, AND BroadcastChannel (immune to severed openers)
   React.useEffect(() => {
     function processCompletion(data) {
       if (!data) return;
+
+      // Immediately close the popup window from the parent tab reference
       if (popupRef.current && !popupRef.current.closed) {
         try { popupRef.current.close(); } catch {}
+        popupRef.current = null;
       }
+
+      // Deduplicate multiple events firing in rapid succession
+      const now = Date.now();
+      if (now - lastProcessedRef.current < 2000) return;
+      lastProcessedRef.current = now;
+
       if (data.success) {
         const isFb = data.platform === "facebook" || data.platform === "facebook_page";
         setActionNotice({
@@ -158,11 +172,26 @@ export function DashboardOverviewClient({ initialOverviewData }) {
       } catch {}
     }
 
+    let channel = null;
+    if (typeof window !== "undefined" && "BroadcastChannel" in window) {
+      try {
+        channel = new BroadcastChannel("rawreply_oauth");
+        channel.onmessage = (event) => {
+          if (event.data?.type === "META_OAUTH_COMPLETE" || event.data?.success !== undefined) {
+            processCompletion(event.data);
+          }
+        };
+      } catch {}
+    }
+
     window.addEventListener("message", handleOAuthMessage);
     window.addEventListener("storage", handleStorage);
     return () => {
       window.removeEventListener("message", handleOAuthMessage);
       window.removeEventListener("storage", handleStorage);
+      if (channel) {
+        try { channel.close(); } catch {}
+      }
     };
   }, [refreshOverview, router]);
 

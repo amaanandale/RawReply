@@ -44,8 +44,6 @@ export async function GET(req) {
   }
 
   function popupResponse({ success, username, platform = "facebook_page", error, accessTokenToSync }) {
-    const targetUrl = `${appUrl}/dashboard/accounts?connected=1`;
-
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -132,15 +130,12 @@ export async function GET(req) {
     .btn-primary:hover {
       background: #166fe5;
     }
-    .link {
-      display: inline-block;
-      margin-top: 0.875rem;
-      font-size: 0.75rem;
+    .subtext {
+      margin-top: 1rem;
+      font-size: 0.8125rem;
       color: #64748b;
-      text-decoration: underline;
-      cursor: pointer;
+      line-height: 1.4;
     }
-    .link:hover { color: #0f172a; }
   </style>
 </head>
 <body>
@@ -154,8 +149,8 @@ export async function GET(req) {
       <h2>Facebook Page Connected!</h2>
       <p>Your Facebook Business Page was connected successfully.</p>
       ${username ? `<div class="badge">${username}</div>` : ""}
-      <button class="btn btn-primary" onclick="handleDashboard()">Return to Dashboard</button>
-      <a class="link" onclick="handleClose()">Close Window</a>
+      <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
+      <p class="subtext">You can safely close this window. Your dashboard tab is already updated.</p>
     ` : `
       <div class="icon icon-error">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -166,54 +161,53 @@ export async function GET(req) {
       </div>
       <h2>Connection Incomplete</h2>
       <p>${error || "Failed to connect Facebook Page. Please try again."}</p>
-      <button class="btn btn-primary" onclick="handleDashboard()">Return to Dashboard</button>
-      <a class="link" onclick="handleClose()">Close Window</a>
+      <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
+      <p class="subtext">Please close this window and try connecting again.</p>
     `}
   </div>
 
   <script>
-    var targetUrl = "${targetUrl}";
-    var hasOpener = false;
+    var payload = {
+      type: "META_OAUTH_COMPLETE",
+      success: ${success ? "true" : "false"},
+      platform: "${platform}",
+      username: ${JSON.stringify(username || null)},
+      error: ${JSON.stringify(error || null)},
+      ts: Date.now()
+    };
 
-    // 1. Write localStorage event (always reaches parent window across tabs and instances)
+    // 1. BroadcastChannel (highest reliability between tabs/popups of the same origin)
     try {
-      localStorage.setItem('rawreply_oauth_complete', JSON.stringify({
-        ts: Date.now(),
-        platform: "${platform}",
-        success: ${success ? "true" : "false"},
-        username: ${JSON.stringify(username || null)}
-      }));
-    } catch(e) {}
-
-    // 2. Direct postMessage to window.opener if accessible
-    try {
-      if (window.opener && typeof window.opener.postMessage === 'function') {
-        hasOpener = true;
-        window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: ${success ? "true" : "false"}, platform: "${platform}", username: ${JSON.stringify(username || null)} }, '*');
+      if (typeof BroadcastChannel !== "undefined") {
+        var bc = new BroadcastChannel("rawreply_oauth");
+        bc.postMessage(payload);
+        bc.close();
       }
     } catch(e) {}
 
-    // 3. Attempt window.close() if opener exists
-    if (hasOpener) {
+    // 2. localStorage (reaches parent window across all tabs and opener states)
+    try {
+      localStorage.setItem("rawreply_oauth_complete", JSON.stringify(payload));
+    } catch(e) {}
+
+    // 3. postMessage to window.opener if accessible
+    try {
+      if (window.opener && typeof window.opener.postMessage === "function") {
+        window.opener.postMessage(payload, "*");
+      }
+    } catch(e) {}
+
+    // 4. Attempt automatic self-closing
+    function attemptClose() {
       try { window.close(); } catch(e) {}
     }
 
-    // 4. If !window.opener (same-tab redirect), auto-redirect after 1.5s
-    if (!hasOpener) {
-      setTimeout(function() {
-        window.location.replace(targetUrl);
-      }, 1500);
-    }
+    attemptClose();
+    setTimeout(attemptClose, 250);
+    setTimeout(attemptClose, 800);
 
     function handleClose() {
-      try { window.close(); } catch(e) {}
-      setTimeout(function() {
-        window.location.replace(targetUrl);
-      }, 300);
-    }
-
-    function handleDashboard() {
-      window.location.replace(targetUrl);
+      attemptClose();
     }
   </script>
 </body>

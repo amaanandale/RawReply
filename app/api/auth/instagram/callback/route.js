@@ -66,8 +66,6 @@ export async function GET(req) {
       timestamp: Date.now(),
     });
 
-    const targetUrl = `${appUrl}/dashboard/accounts?connected=1`;
-
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -154,15 +152,12 @@ export async function GET(req) {
     .btn-primary:hover {
       background: #047857;
     }
-    .link {
-      display: inline-block;
-      margin-top: 0.875rem;
-      font-size: 0.75rem;
+    .subtext {
+      margin-top: 1rem;
+      font-size: 0.8125rem;
       color: #64748b;
-      text-decoration: underline;
-      cursor: pointer;
+      line-height: 1.4;
     }
-    .link:hover { color: #0f172a; }
   </style>
 </head>
 <body>
@@ -177,7 +172,7 @@ export async function GET(req) {
       <p>Your Instagram Professional account was connected successfully.</p>
       ${username ? `<div class="badge">@${username}</div>` : ""}
       <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
-      <a class="link" onclick="handleDashboard()">Return to Dashboard</a>
+      <p class="subtext">You can safely close this window. Your dashboard tab is already updated.</p>
     ` : `
       <div class="icon icon-error">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -189,40 +184,43 @@ export async function GET(req) {
       <h2>Connection Incomplete</h2>
       <p>${error || "Failed to connect Instagram account. Please try again."}</p>
       <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
-      <a class="link" onclick="handleDashboard()">Return to Dashboard</a>
+      <p class="subtext">Please close this window and try connecting again.</p>
     `}
   </div>
 
   <script>
     var msg = ${data};
-    var targetUrl = "${targetUrl}";
 
-    // 1. Broadcast via localStorage (always reaches parent window even if opener was severed)
+    // 1. BroadcastChannel (highest reliability between tabs/popups of same origin)
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        var bc = new BroadcastChannel("rawreply_oauth");
+        bc.postMessage(msg);
+        bc.close();
+      }
+    } catch(e) {}
+
+    // 2. Broadcast via localStorage (always reaches parent window even if opener was severed)
     try {
       localStorage.setItem("rawreply_oauth_complete", JSON.stringify(msg));
     } catch(e) {}
 
-    // 2. Direct postMessage to window.opener if accessible
+    // 3. Direct postMessage to window.opener if accessible
     if (window.opener && typeof window.opener.postMessage === "function") {
-      try { window.opener.postMessage(msg, window.location.origin); } catch(e) {
-        try { window.opener.postMessage(msg, "*"); } catch(e2) {}
-      }
+      try { window.opener.postMessage(msg, "*"); } catch(e) {}
     }
 
-    // 3. Attempt graceful automatic window.close
-    setTimeout(function() {
+    // 4. Attempt automatic self-closing
+    function attemptClose() {
       try { window.close(); } catch(e) {}
-    }, 1200);
+    }
+
+    attemptClose();
+    setTimeout(attemptClose, 250);
+    setTimeout(attemptClose, 800);
 
     function handleClose() {
-      try { window.close(); } catch(e) {}
-      setTimeout(function() {
-        window.location.replace(targetUrl);
-      }, 300);
-    }
-
-    function handleDashboard() {
-      window.location.replace(targetUrl);
+      attemptClose();
     }
   </script>
 </body>
