@@ -55,27 +55,49 @@
 ## Meta & Instagram Integration Architecture
 
 ### Meta Unified Login Architecture: Instagram Professional & Facebook OAuth
-RawReply connects social accounts via Meta's official Unified Login dialog (`https://www.facebook.com/dialog/oauth`):
+RawReply connects social accounts via Meta's official OAuth dialog (`https://www.facebook.com/dialog/oauth`):
 
 1. **Instagram Professional Connection (`/api/auth/meta/authorize?platform=instagram`)**:
    - Initiated via `/api/auth/meta/authorize?platform=instagram&popup=1` (green "Continue with Instagram" button).
-   - Dynamically constructs `https://www.facebook.com/dialog/oauth` with `client_id` (`META_APP_ID`), `config_id` (`META_CONFIG_ID`), `display=popup`, and `extras={"setup":{"channel":"IG_API_ONBOARDING"}}`.
+   - Dynamically constructs `https://www.facebook.com/dialog/oauth` using `buildInstagramUnifiedLoginUrl` with:
+     - `client_id`: `process.env.META_APP_ID` (`1531237922145783`)
+     - `config_id`: `process.env.META_CONFIG_ID || '3069610816721440'`
+     - `redirect_uri`: `process.env.META_REDIRECT_URI || 'https://rawreply.vercel.app/api/auth/meta/callback'`
+     - `response_type`: `'code'`
+     - `override_default_response_type`: `'true'`
+     - `display`: `'popup'`
+     - `prompt`: `'login'` (forces Meta to display the "Log in with Instagram" option instead of auto-continuing an existing Facebook browser session)
+     - `state`: Tamper-proof signed state token.
    - Meta's official dialog authorizes Instagram Business and Creator accounts (both standalone via `/me/assigned_instagram_accounts` and Facebook Page-linked via `/me/accounts`).
-   - Any calls to `/api/auth/instagram/authorize` transparently redirect to this route to prevent Meta's `Invalid Request: Request parameters are invalid: Invalid platform app` error (which occurs if a Facebook App ID is passed to `instagram.com/oauth/authorize`).
+   - Any calls to `/api/auth/instagram/authorize` transparently redirect to this route to prevent Meta's `Invalid Request: Request parameters are invalid: Invalid platform app` error.
+   - Exchanges code for system access token (attempting token exchange without `redirect_uri` first per Unified Login specification, with automatic fallback including `redirect_uri`), saves account in Neon with `platform = 'instagram'`, and syncs media.
+
 2. **Facebook Page Login (`/api/auth/meta/authorize?platform=facebook`)**:
    - Initiated via `/api/auth/meta/authorize?platform=facebook&popup=1` ("Continue with Facebook" button).
-   - Dynamically constructs `https://www.facebook.com/dialog/oauth` with `display=popup` and `FACEBOOK_PAGE_SCOPES` to connect Facebook Pages.
-   - Callback handled at `/api/auth/meta/callback` connecting Facebook Pages or Facebook-linked Instagram accounts.
-3. **Resilient Post-Login Return & Redirect Fallback**:
-   - When opened in a popup with an active opener, renders a lightweight HTML page that sends `window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: true, username, platform }, window.location.origin)` (with wildcard fallback) and closes itself.
-   - When opened in the same tab or when `window.opener` is null (e.g., cross-origin opener severed by Instagram or mobile browsers), immediately redirects to `/dashboard/accounts?connected=1` via `window.location.replace()` and `<meta http-equiv="refresh">` so the user never gets stuck.
-   - Restores/synchronizes active JWT session cookies (`rawreply_access_token`) so saving and loading accounts from Neon never encounters `401 Unauthorized`.
-4. **State Generation & Tamper Protection (`lib/meta/oauth-state.js`)**:
-   - Generates 32 random bytes (`crypto.randomBytes(32)`), associates `organizationId`, `userId`, `platform`, and `popup=true`.
-   - Stores in-memory/durable cache and signs a 10-minute HttpOnly cookie (`rawreply_meta_oauth_state`) with HMAC-SHA256, with fallback to the server registry if cross-origin redirects drop the cookie.
+   - Dynamically constructs `https://www.facebook.com/dialog/oauth` using `buildFacebookLoginUrl` with:
+     - `client_id`: `process.env.META_APP_ID`
+     - `redirect_uri`: `process.env.META_FB_PAGE_REDIRECT_URI || 'https://rawreply.vercel.app/api/auth/facebook/callback'`
+     - `response_type`: `'code'`
+     - `display`: `'popup'`
+     - `config_id`: `process.env.META_FB_PAGE_CONFIG_ID` (if configured) or `scope: 'public_profile,pages_show_list,pages_read_engagement,pages_manage_engagement,pages_messaging'`
+     - `state`: Tamper-proof signed state token with `platform: 'facebook_page'`.
+   - Dedicated callback handled at `/api/auth/facebook/callback`, discovering Facebook Pages via `/me/accounts`, encrypting page access tokens, saving with `platform = 'facebook_page'`, and subscribing webhooks.
+
+3. **Signed State & Resilient Post-Login Return (`lib/meta/oauth-state.js`)**:
+   - Generates signed state token containing `{ organizationId, userId, platform, returnTo, popup, iat, exp, nonce }` verified with HMAC-SHA256 (`signature`). Because the state payload is signed and validated directly from the `state` query parameter, cross-site cookie drops (due to browser SameSite restrictions on redirect) never cause `401 Unauthorized` errors.
+   - Dual-channel client notification:
+     - Sets `localStorage.setItem('rawreply_oauth_complete', JSON.stringify({ ts: Date.now(), platform, success: true }))` to trigger the parent tab's `storage` event listener even when `window.opener` is severed.
+     - Sends `window.opener?.postMessage({ type: 'META_OAUTH_COMPLETE', success: true, platform }, '*')`.
+     - Attempts `window.close()`.
+     - If the opener is severed or the window was not opened as a popup, renders a clean success card with a "Return to Dashboard" button and an automatic `window.location.replace('/dashboard/accounts?connected=1')` redirect after 1.5 seconds.
+
+4. **Automation Platform Isolation**:
+   - Active automations strictly filter by account and platform: Instagram automations (`platform = 'instagram'`) and Facebook Page automations (`platform = 'facebook_page'` / `facebook`) execute through their respective Graph API endpoints and webhook channels without cross-contamination.
+
 5. **Media Synchronization & Webhooks**:
    - Immediately fetches up to 24 recent posts and Reels and caches in Neon `instagram_media`.
    - Webhooks can be verified and subscribed via `/api/accounts/subscribe-webhooks`.
+
 6. **Account Slots**:
    - Enforces a maximum limit of **4 connected accounts** per customer organization workspace.
 
@@ -179,10 +201,11 @@ app/
   api/
     accounts/                       → Account listing, disconnect, subscribe-webhooks
     auth/                           → Login, register, refresh, password reset, me
-      instagram/authorize/route.js  → Direct Instagram OAuth initiator (instagram.com)
+      facebook/callback/route.js    → Facebook Page OAuth callback (saves platform: facebook_page)
+      instagram/authorize/route.js  → Direct Instagram OAuth initiator (forwarded to Meta Unified Login)
       instagram/callback/route.js   → Direct Instagram OAuth callback & media sync
       meta/authorize/route.js       → Meta Unified Login OAuth initiator (popup aware)
-      meta/callback/route.js        → Meta OAuth callback (popup postMessage return)
+      meta/callback/route.js        → Meta OAuth callback (popup postMessage & localStorage return)
       meta/data-deletion/route.js   → Meta user data deletion callback
       microsoft/                    → Microsoft OAuth authorize & callback
     automations/                    → CRUD automations & /test-simulate endpoint

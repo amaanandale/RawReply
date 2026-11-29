@@ -6,6 +6,8 @@ import { db } from "@/lib/db/client";
 import { accountStore } from "@/lib/storage/account-store";
 import {
   generateSecureOAuthState,
+  buildInstagramUnifiedLoginUrl,
+  buildFacebookLoginUrl,
   buildMetaUnifiedLoginUrl,
 } from "@/lib/meta/oauth-state";
 import {
@@ -13,6 +15,7 @@ import {
   META_DEFAULT_CONFIG_ID,
   META_DEFAULT_APP_SECRET,
   getMetaRedirectUri,
+  getFacebookRedirectUri,
 } from "@/lib/meta/constants";
 
 /**
@@ -87,7 +90,9 @@ export async function GET(req) {
   }
 
   const isPlatformScope = req.nextUrl.searchParams.get("scope") === "platform";
-  const platform = req.nextUrl.searchParams.get("platform") === "facebook" ? "facebook" : "instagram";
+  const reqPlatform = req.nextUrl.searchParams.get("platform");
+  const isFb = reqPlatform === "facebook" || reqPlatform === "facebook_page";
+  const platform = isFb ? "facebook_page" : "instagram";
   const returnTo = req.nextUrl.searchParams.get("returnTo") || (req.nextUrl.searchParams.get("from") === "accounts" ? "/dashboard/accounts" : "/dashboard");
   const isPopup = req.nextUrl.searchParams.get("popup") === "1";
 
@@ -130,7 +135,7 @@ export async function GET(req) {
     }
   }
 
-  const redirectUri = getMetaRedirectUri(req);
+  const redirectUri = isFb ? getFacebookRedirectUri(req) : getMetaRedirectUri(req);
 
   // 3. Generate cryptographically secure random state (Node.js crypto.randomBytes(32), base64url)
   // and associated signed, tamper-proof HttpOnly cookie
@@ -159,15 +164,21 @@ export async function GET(req) {
     })
   );
 
-  // 5. Construct Meta Unified Login authorization URL dynamically
-  const authorizationUrl = buildMetaUnifiedLoginUrl({
-    state,
-    req,
-    clientId: appId,
-    configId,
-    redirectUri,
-    platform,
-  });
+  // 5. Construct OAuth authorization URL dynamically
+  const authorizationUrl = isFb
+    ? buildFacebookLoginUrl({
+        state,
+        req,
+        clientId: appId,
+        redirectUri,
+      })
+    : buildInstagramUnifiedLoginUrl({
+        state,
+        req,
+        clientId: appId,
+        configId,
+        redirectUri,
+      });
 
   // 6. Set HTTP-only, SameSite=lax cookie on redirect response
   const response = NextResponse.redirect(authorizationUrl);

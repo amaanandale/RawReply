@@ -106,10 +106,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
 
   // Open OAuth in a popup window
   const handleConnectPopup = React.useCallback((platform = "instagram") => {
-    const url =
-      platform === "instagram"
-        ? "/api/auth/instagram/authorize?returnTo=/dashboard&popup=1"
-        : "/api/auth/meta/authorize?platform=facebook&returnTo=/dashboard&popup=1";
+    const url = `/api/auth/meta/authorize?platform=${platform}&returnTo=/dashboard&popup=1`;
     const popup = window.open(url, "rawreply_oauth", "width=600,height=740,left=200,top=100,toolbar=no,menubar=no");
     popupRef.current = popup;
 
@@ -131,9 +128,10 @@ export function DashboardOverviewClient({ initialOverviewData }) {
         try { popupRef.current.close(); } catch {}
       }
       if (data.success) {
+        const isFb = data.platform === "facebook" || data.platform === "facebook_page";
         setActionNotice({
           type: "success",
-          text: `${data.platform === "facebook" ? "Facebook Page" : "Instagram Account"} connected successfully${data.username ? ` — ${data.platform === "facebook" ? data.username : `@${data.username}`}` : ""}!`,
+          text: `${isFb ? "Facebook Page" : "Instagram Account"} connected successfully${data.username ? ` — ${isFb ? data.username : `@${data.username}`}` : ""}!`,
         });
         refreshOverview();
         router.refresh();

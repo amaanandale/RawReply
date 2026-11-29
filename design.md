@@ -112,9 +112,9 @@ RawReply uses a refined neutral SaaS palette with a distinctive primary brand ac
   - Visual capacity bar displaying `X of 4 slots used (Y remaining)`.
   - Disconnect action with confirmation dialog.
 - **Dual Connection Actions**:
-  - **Continue with Instagram**: Primary emerald button (`bg-emerald-600 hover:bg-emerald-700 text-white`) triggering Meta Unified Login with Instagram onboarding (`/api/auth/meta/authorize?platform=instagram&popup=1` -> `https://www.facebook.com/dialog/oauth` with `config_id` and `extras={"setup":{"channel":"IG_API_ONBOARDING"}}`).
-  - **Continue with Facebook**: Clean emerald-accent outline button triggering Facebook Page OAuth (`/api/auth/meta/authorize?platform=facebook&popup=1`).
-  - Both open in a 600x740 popup; on completion, `window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: true, ... }, window.location.origin)` notifies the parent window. If the opener was severed (cross-origin or mobile), an automatic `window.location.replace('/dashboard/accounts?connected=1')` and meta-refresh fallback ensures the user immediately lands on their dashboard with accounts updated.
+  - **Continue with Instagram**: Primary emerald button (`bg-emerald-600 hover:bg-emerald-700 text-white`) triggering Meta Unified Login with Instagram onboarding (`/api/auth/meta/authorize?platform=instagram&popup=1` -> `https://www.facebook.com/dialog/oauth` with `config_id: process.env.META_CONFIG_ID || '3069610816721440'`, `prompt=login`, `override_default_response_type=true`, and no conflicting scope or Instagram App ID).
+  - **Continue with Facebook**: Clean emerald-accent outline button triggering Facebook Page OAuth (`/api/auth/meta/authorize?platform=facebook&popup=1` -> `https://www.facebook.com/dialog/oauth` with redirect to `/api/auth/facebook/callback`).
+  - Both open in a 600x740 popup. State is verified directly via an HMAC-SHA256 signed state token (bypassing SameSite cookie drops). On completion, the callback simultaneously sets `localStorage.setItem('rawreply_oauth_complete', ...)` and fires `window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: true }, '*')`, closes the popup, and provides an automatic 1.5s fallback redirect (`/dashboard/accounts?connected=1`) with a manual "Return to Dashboard" button.
 - **Webhook Verification**:
   - "Verify Webhooks" button on each account card triggers `/api/accounts/subscribe-webhooks` to confirm Meta Graph API delivers `comments` and `messages` events.
 - **Instagram Professional Setup Guide**:
@@ -204,7 +204,7 @@ erDiagram
     instagram_accounts {
         string id PK
         string organization_id FK
-        string platform "instagram | facebook"
+        string platform "instagram | facebook_page | facebook"
         string instagram_business_id
         string page_id
         string page_name
@@ -317,32 +317,40 @@ erDiagram
 
 ### 1. Popup OAuth Flow Lifecycle
 ```
-User clicks "Continue with Instagram" / "Continue with Facebook"
-                       │
-                       ▼
-       Window opens (600x720 popup)
-       URL: /api/auth/meta/authorize?platform=instagram&popup=1
-                       │
-                       ▼
-       Meta Unified Login Dialog (prompt=login)
-       User selects profile & grants permissions
-                       │
-                       ▼
-       Meta redirects to /api/auth/meta/callback
-                       │
-                       ▼
-       Callback validates state & exchanges tokens
-                       │
-                       ▼
-       Callback returns HTML script:
-       window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: true }, origin)
-       window.close()
-                       │
-                       ▼
-       Parent window listener receives message
-       1. Displays green success banner
-       2. Calls refreshOverview() & fetchMedia()
-       3. Re-hydrates UI in-place (no full-page refresh)
+User clicks "Continue with Instagram"               User clicks "Continue with Facebook"
+            │                                                      │
+            ▼                                                      ▼
+Popup: /api/auth/meta/authorize?platform=instagram   Popup: /api/auth/meta/authorize?platform=facebook
+            │                                                      │
+            ▼                                                      ▼
+Meta Unified Login (prompt=login, config_id)         Meta Facebook OAuth (/api/auth/facebook/callback)
+            │                                                      │
+            ▼                                                      ▼
+Callback: /api/auth/meta/callback                    Callback: /api/auth/facebook/callback
+            │                                                      │
+            └──────────────────────────┬───────────────────────────┘
+                                       │
+                                       ▼
+                     Validates HMAC-signed state token
+                   (Immune to cross-site cookie drops)
+                                       │
+                                       ▼
+                     Exchanges code & upserts account in Neon
+                   (platform: 'instagram' or 'facebook_page')
+                                       │
+                                       ▼
+                 Callback executes multi-channel completion:
+                 1. localStorage.setItem('rawreply_oauth_complete', ...)
+                 2. window.opener.postMessage({ type: 'META_OAUTH_COMPLETE' }, '*')
+                 3. window.close()
+                 4. Fallback redirect after 1.5s if opener severed
+                                       │
+                                       ▼
+                 Parent window (accounts-client / overview)
+                 Listener catches localStorage OR postMessage event:
+                 1. Displays green success banner
+                 2. Calls refreshOverview() & fetchMedia()
+                 3. Re-hydrates UI in-place (no full-page refresh)
 ```
 
 ### 2. Loading & Skeleton Patterns

@@ -51,26 +51,22 @@ export async function GET(req) {
   }
 
   /**
-   * Returns a polished HTML page that broadcasts completion via localStorage and postMessage,
-   * cleanly updates the parent RawReply dashboard, and closes the popup window without trapping the user.
+   * Returns a polished HTML page that:
+   * 1. Writes localStorage.setItem('rawreply_oauth_complete', JSON.stringify({ ts: Date.now(), platform, success }))
+   *    and calls window.opener?.postMessage({ type: 'META_OAUTH_COMPLETE', success }, '*') so the parent tab refreshes immediately.
+   * 2. Attempts window.close(), and if the browser blocks closing or window.opener is null (same-tab redirect),
+   *    shows the green "Instagram Connected!" card with a "Return to Dashboard" button and auto-redirects after 1.5s if !window.opener.
    */
-  function popupResponse({ success, username, platform, error, accessTokenToSync }) {
-    const data = JSON.stringify({
-      type: "META_OAUTH_COMPLETE",
-      success: Boolean(success),
-      username: username || null,
-      platform: platform || "instagram",
-      error: error || null,
-      timestamp: Date.now(),
-    });
-
+  function popupResponse({ success, username, platform = "instagram", error, accessTokenToSync }) {
+    const isFb = platform === "facebook" || platform === "facebook_page";
+    const platformLabel = isFb ? "Facebook Page" : "Instagram";
     const targetUrl = `${appUrl}/dashboard/accounts?connected=1`;
 
     const html = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8">
-  <title>RawReply — ${success ? "Account Connected" : "Connection Failed"}</title>
+  <title>RawReply — ${success ? `${platformLabel} Connected!` : "Connection Failed"}</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -171,11 +167,11 @@ export async function GET(req) {
           <polyline points="20 6 9 17 4 12"></polyline>
         </svg>
       </div>
-      <h2>Account Connected!</h2>
-      <p>Your ${platform === "facebook" ? "Facebook Page" : "Instagram Account"} was connected successfully.</p>
-      ${username ? `<div class="badge">${platform === "facebook" ? username : "@" + username}</div>` : ""}
-      <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
-      <a class="link" onclick="handleDashboard()">Return to Dashboard</a>
+      <h2>${platformLabel} Connected!</h2>
+      <p>Your ${isFb ? "Facebook Page" : "Instagram Professional account"} was connected successfully.</p>
+      ${username ? `<div class="badge">${isFb ? username : "@" + username}</div>` : ""}
+      <button class="btn btn-primary" onclick="handleDashboard()">Return to Dashboard</button>
+      <a class="link" onclick="handleClose()">Close Window</a>
     ` : `
       <div class="icon icon-error">
         <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
@@ -185,32 +181,45 @@ export async function GET(req) {
         </svg>
       </div>
       <h2>Connection Incomplete</h2>
-      <p>${error || "Failed to connect account. Please try again."}</p>
-      <button class="btn btn-primary" onclick="handleClose()">Close Window</button>
-      <a class="link" onclick="handleDashboard()">Return to Dashboard</a>
+      <p>${error || "Failed to complete connection. Please try again."}</p>
+      <button class="btn btn-primary" onclick="handleDashboard()">Return to Dashboard</button>
+      <a class="link" onclick="handleClose()">Close Window</a>
     `}
   </div>
 
   <script>
-    var msg = ${data};
     var targetUrl = "${targetUrl}";
+    var hasOpener = false;
 
-    // 1. Broadcast via localStorage (always reaches parent window even if opener was severed)
+    // 1. Write localStorage event (always reaches parent window across tabs and instances)
     try {
-      localStorage.setItem("rawreply_oauth_complete", JSON.stringify(msg));
+      localStorage.setItem('rawreply_oauth_complete', JSON.stringify({
+        ts: Date.now(),
+        platform: "${platform}",
+        success: ${success ? "true" : "false"},
+        username: ${JSON.stringify(username || null)}
+      }));
     } catch(e) {}
 
-    // 2. Direct postMessage to window.opener if accessible
-    if (window.opener && typeof window.opener.postMessage === "function") {
-      try { window.opener.postMessage(msg, window.location.origin); } catch(e) {
-        try { window.opener.postMessage(msg, "*"); } catch(e2) {}
+    // 2. Call window.opener?.postMessage
+    try {
+      if (window.opener && typeof window.opener.postMessage === 'function') {
+        hasOpener = true;
+        window.opener.postMessage({ type: 'META_OAUTH_COMPLETE', success: ${success ? "true" : "false"}, platform: "${platform}", username: ${JSON.stringify(username || null)} }, '*');
       }
+    } catch(e) {}
+
+    // 3. Attempt window.close() if opener exists
+    if (hasOpener) {
+      try { window.close(); } catch(e) {}
     }
 
-    // 3. Attempt graceful automatic window.close
-    setTimeout(function() {
-      try { window.close(); } catch(e) {}
-    }, 1200);
+    // 4. If !window.opener (same-tab redirect), auto-redirect after 1.5s
+    if (!hasOpener) {
+      setTimeout(function() {
+        window.location.replace(targetUrl);
+      }, 1500);
+    }
 
     function handleClose() {
       try { window.close(); } catch(e) {}
@@ -379,13 +388,14 @@ export async function GET(req) {
     // ─────────────────────────────────────────────────────────────
     // BRANCH A: FACEBOOK PAGE CONNECTION FLOW
     // ─────────────────────────────────────────────────────────────
-    if (platform === "facebook") {
+    if (platform === "facebook" || platform === "facebook_page") {
       const facebookPages = await fetchUserFacebookPages(longLivedUserToken);
 
       if (!facebookPages || facebookPages.length === 0) {
         if (isPopupFlow) {
           return popupResponse({
             success: false,
+            platform: "facebook_page",
             error: "No Facebook Pages were found for your account. Please ensure you are an Administrator of at least one Facebook Page.",
           });
         }
@@ -407,6 +417,7 @@ export async function GET(req) {
           if (isPopupFlow) {
             return popupResponse({
               success: false,
+              platform: "facebook_page",
               error: "Maximum limit of 4 connected accounts reached. Please disconnect an existing account first.",
             });
           }
@@ -439,10 +450,10 @@ export async function GET(req) {
         );
       }
 
-      // Save Facebook Page in AccountStore
+      // Save Facebook Page in AccountStore with platform = 'facebook_page'
       await accountStore.saveAccount({
         organizationId,
-        platform: "facebook",
+        platform: "facebook_page",
         instagramBusinessId: primaryPage.pageId,
         pageId: primaryPage.pageId,
         pageName: primaryPage.pageName,
@@ -471,11 +482,11 @@ export async function GET(req) {
         : accountsRedirectUrl;
 
       destinationUrl.searchParams.set("success", "connected");
-      destinationUrl.searchParams.set("platform", "facebook");
+      destinationUrl.searchParams.set("platform", "facebook_page");
       destinationUrl.searchParams.set("username", primaryPage.pageName);
 
       if (isPopupFlow) {
-        return popupResponse({ success: true, username: primaryPage.pageName, platform: "facebook" });
+        return popupResponse({ success: true, username: primaryPage.pageName, platform: "facebook_page" });
       }
 
       return redirectWithClearedCookie(destinationUrl.toString());

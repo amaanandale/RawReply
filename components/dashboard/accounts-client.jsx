@@ -102,9 +102,10 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
         try { popupRef.current.close(); } catch {}
       }
       if (data.success) {
+        const isFb = data.platform === "facebook" || data.platform === "facebook_page";
         setActionMessage({
           type: "success",
-          text: `${data.platform === "facebook" ? "Facebook Page" : "Instagram Account"} connected successfully${data.username ? ` — ${data.platform === "facebook" ? data.username : `@${data.username}`}` : ""}!`,
+          text: `${isFb ? "Facebook Page" : "Instagram Account"} connected successfully${data.username ? ` — ${isFb ? data.username : `@${data.username}`}` : ""}!`,
         });
         // Refresh accounts list
         fetch("/api/accounts")
@@ -145,10 +146,7 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
 
   // Open OAuth in a popup window
   function handleConnectPopup(platform = "instagram") {
-    const url =
-      platform === "instagram"
-        ? "/api/auth/instagram/authorize?popup=1"
-        : "/api/auth/meta/authorize?platform=facebook&popup=1";
+    const url = `/api/auth/meta/authorize?platform=${platform}&popup=1`;
     const popup = window.open(url, "rawreply_oauth", "width=600,height=740,left=200,top=100,toolbar=no,menubar=no");
     popupRef.current = popup;
 
@@ -171,17 +169,18 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
   const remainingSlots = Math.max(0, 4 - totalUsed);
 
   const instagramCount = accounts.filter((a) => (a.platform || "instagram") === "instagram").length;
-  const facebookCount = accounts.filter((a) => a.platform === "facebook").length;
+  const facebookCount = accounts.filter((a) => a.platform === "facebook" || a.platform === "facebook_page").length;
 
   const filteredAccounts = accounts.filter((acc) => {
     if (selectedFilter === "all") return true;
     if (selectedFilter === "instagram") return (acc.platform || "instagram") === "instagram";
-    if (selectedFilter === "facebook") return acc.platform === "facebook";
+    if (selectedFilter === "facebook") return acc.platform === "facebook" || acc.platform === "facebook_page";
     return true;
   });
 
   async function handleDisconnect(accountId, name, platform) {
-    const platformLabel = platform === "facebook" ? "Facebook Page" : "Instagram Account";
+    const isFb = platform === "facebook" || platform === "facebook_page";
+    const platformLabel = isFb ? "Facebook Page" : "Instagram Account";
     if (
       !confirm(
         `Are you sure you want to disconnect ${name}? Active automations listening to this ${platformLabel} will stop.`
@@ -537,7 +536,7 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
       {filteredAccounts.length > 0 ? (
         <div className="grid gap-4 sm:grid-cols-2">
           {filteredAccounts.map((acc) => {
-            const isFb = acc.platform === "facebook";
+            const isFb = acc.platform === "facebook" || acc.platform === "facebook_page";
             const displayName = isFb
               ? acc.pageName || acc.name || acc.username
               : `@${acc.username}`;
