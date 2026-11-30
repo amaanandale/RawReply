@@ -86,65 +86,66 @@ export function DashboardHeader({ onToggleSidebar }) {
 
   return (
     <header className="sticky top-0 z-30 w-full border-b border-border bg-card/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
+      <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-3.5 sm:px-6 lg:px-8">
         {/* Left: Mobile Toggle & Breadcrumb */}
-      <div className="flex items-center gap-3">
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          className="lg:hidden"
-          onClick={onToggleSidebar}
-          aria-label="Toggle navigation menu"
-        >
-          <Menu className="size-4" />
-        </Button>
-
-        <div className="flex items-center gap-1.5 text-xs">
-          <Link
-            href="/dashboard"
-            className="text-muted-foreground hover:text-foreground font-medium transition-colors hidden sm:inline"
-          >
-            Dashboard
-          </Link>
-          <ChevronRight className="size-3 text-muted-foreground/60 hidden sm:inline" />
-          <span className="font-semibold text-foreground">
-            {currentItem?.title || "Overview"}
-          </span>
-        </div>
-      </div>
-
-      {/* Right: Super Admin Switcher, Organization Switcher & User Profile */}
-      <div className="flex items-center gap-2 sm:gap-3">
-        {user?.isSuperAdmin && (
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0">
           <Button
-            variant="outline"
-            size="sm"
-            asChild
-            className="border-primary-accent/40 bg-primary-accent/10 text-primary-accent hover:bg-primary-accent/20 text-xs font-semibold h-8 px-2.5 shadow-2xs"
+            variant="ghost"
+            size="icon-sm"
+            className="lg:hidden shrink-0"
+            onClick={onToggleSidebar}
+            aria-label="Toggle navigation menu"
           >
-            <Link href="/admin">
-              <Shield className="size-3.5 mr-1 text-primary-accent" />
-              <span>Back to Super Admin</span>
-            </Link>
+            <Menu className="size-4" />
           </Button>
-        )}
 
-        {user ? (
-          <>
-            {/* Custom Organization Switcher */}
-            <div className="relative" ref={orgRef}>
-              <button
-                type="button"
-                onClick={() => setOrgDropdownOpen(!orgDropdownOpen)}
-                className="flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-border bg-background text-xs font-medium text-foreground hover:bg-muted/50 transition-colors"
-                aria-expanded={orgDropdownOpen}
-              >
-                <Building className="size-3.5 text-primary-accent" />
-                <span className="max-w-[130px] sm:max-w-[180px] truncate">
-                  {organization?.name || "Select Workspace"}
-                </span>
-                <ChevronDown className="size-3 text-muted-foreground ml-0.5" />
-              </button>
+          <div className="flex items-center gap-1.5 text-xs min-w-0">
+            <Link
+              href="/dashboard"
+              className="text-muted-foreground hover:text-foreground font-medium transition-colors hidden sm:inline shrink-0"
+            >
+              Dashboard
+            </Link>
+            <ChevronRight className="size-3 text-muted-foreground/60 hidden sm:inline shrink-0" />
+            <span className="font-semibold text-foreground truncate max-w-[85px] min-[380px]:max-w-[120px] sm:max-w-none">
+              {currentItem?.title || "Overview"}
+            </span>
+          </div>
+        </div>
+
+        {/* Right: Super Admin Switcher, Organization Switcher & User Profile */}
+        <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          {user?.isSuperAdmin && (
+            <Button
+              variant="outline"
+              size="sm"
+              asChild
+              className="border-primary-accent/40 bg-primary-accent/10 text-primary-accent hover:bg-primary-accent/20 text-xs font-semibold h-8 px-2 sm:px-2.5 shadow-2xs"
+            >
+              <Link href="/admin">
+                <Shield className="size-3.5 sm:mr-1 text-primary-accent" />
+                <span className="hidden sm:inline">Back to Super Admin</span>
+                <span className="sm:hidden text-[11px]">Admin</span>
+              </Link>
+            </Button>
+          )}
+
+          {user ? (
+            <>
+              {/* Custom Organization Switcher */}
+              <div className="relative" ref={orgRef}>
+                <button
+                  type="button"
+                  onClick={() => setOrgDropdownOpen(!orgDropdownOpen)}
+                  className="flex items-center gap-1 sm:gap-1.5 h-8 px-2 sm:px-2.5 rounded-md border border-border bg-background text-xs font-medium text-foreground hover:bg-muted/50 transition-colors"
+                  aria-expanded={orgDropdownOpen}
+                >
+                  <Building className="size-3.5 text-primary-accent shrink-0" />
+                  <span className="max-w-[65px] min-[380px]:max-w-[90px] sm:max-w-[180px] truncate">
+                    {organization?.name || "Select"}
+                  </span>
+                  <ChevronDown className="size-3 text-muted-foreground ml-0.5 shrink-0" />
+                </button>
 
               {orgDropdownOpen && (
                 <div className="absolute right-0 mt-1.5 w-60 rounded-md border border-border bg-popover p-1 shadow-md z-50 text-xs">

@@ -689,7 +689,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
           </Card>
         ) : mediaLoading ? (
           /* Shimmer Loading Grid */
-          <div className="grid gap-3.5 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="rounded-xl border border-border bg-card p-3 space-y-2.5 animate-pulse">
                 <div className="aspect-square w-full rounded-lg bg-muted" />
@@ -721,11 +721,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
           </Card>
         ) : (
           /* Live Media Grid */
-          <div className={`grid gap-3.5 ${
-            filteredMedia.length === 1
-              ? "grid-cols-1 sm:max-w-md"
-              : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-          }`}>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
             {filteredMedia.map((item) => {
               const isVideo = item.mediaType === "VIDEO";
               const displayImage = item.thumbnailUrl || item.mediaUrl;
@@ -826,8 +822,8 @@ export function DashboardOverviewClient({ initialOverviewData }) {
                           asChild
                         >
                           <Link href={`/dashboard/automations?selectPost=${item.id}`}>
-                            <Sparkles className="size-3 mr-1.5 text-emerald-600" />
-                            Edit Automation
+                            <Sparkles className="size-3 mr-1 text-emerald-600 shrink-0" />
+                            <span className="truncate">Edit<span className="hidden min-[380px]:inline"> Automation</span></span>
                           </Link>
                         </Button>
                       ) : (
@@ -836,8 +832,8 @@ export function DashboardOverviewClient({ initialOverviewData }) {
                           className="w-full text-xs font-semibold bg-primary-accent hover:bg-primary-accent-dark text-white"
                           onClick={() => handleOpenQuickBuilder(item)}
                         >
-                          <Sparkles className="size-3 mr-1.5" />
-                          Create Automation
+                          <Sparkles className="size-3 mr-1 shrink-0" />
+                          <span className="truncate">Create<span className="hidden min-[380px]:inline"> Automation</span></span>
                         </Button>
                       )}
                     </div>

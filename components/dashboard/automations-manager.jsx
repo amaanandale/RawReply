@@ -690,7 +690,7 @@ export function AutomationsManager() {
               </Button>
             </Card>
           ) : mediaLoading && mediaItems.length === 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
               {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
                 <div key={i} className="rounded-lg border border-border bg-card overflow-hidden animate-pulse">
                   <div className="aspect-square bg-muted" />
@@ -723,11 +723,7 @@ export function AutomationsManager() {
             </Card>
           ) : (
             <>
-              <div className={`grid gap-3.5 ${
-                mediaItems.length === 1
-                  ? "grid-cols-1 sm:max-w-md"
-                  : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
-              }`}>
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
                 {mediaItems.map((item) => {
                   const isVideo = item.mediaType === "VIDEO" || item.mediaType === "REELS";
                   const itemPlatform = item.platform || (isFacebookAccount ? "facebook" : "instagram");
@@ -767,9 +763,9 @@ export function AutomationsManager() {
                         )}
 
                         {/* Media Type & Platform Badges */}
-                        <div className="absolute top-2 left-2 flex items-center gap-1.5">
+                        <div className="absolute top-1.5 left-1.5 flex flex-wrap items-center gap-1">
                           <Badge
-                            className={`border-none text-[9px] font-bold uppercase tracking-wider py-0.5 px-2 ${
+                            className={`border-none text-[8.5px] sm:text-[9px] font-bold uppercase tracking-wider py-0.5 px-1.5 sm:px-2 ${
                               isItemFb
                                 ? "bg-[#1877F2] text-white"
                                 : "bg-black/75 backdrop-blur-xs text-white"
@@ -787,7 +783,7 @@ export function AutomationsManager() {
 
                           {existingAuto && (
                             <Badge
-                              className={`border-none text-[9px] font-bold uppercase py-0.5 px-2 backdrop-blur-xs shadow-xs flex items-center gap-1 ${
+                              className={`border-none text-[8.5px] sm:text-[9px] font-bold uppercase py-0.5 px-1.5 sm:px-2 backdrop-blur-xs shadow-xs flex items-center gap-1 ${
                                 existingAuto.status === "active"
                                   ? "bg-emerald-600/90 text-white"
                                   : "bg-amber-600/90 text-white"
@@ -811,56 +807,55 @@ export function AutomationsManager() {
                             href={item.permalink}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="absolute top-2 right-2 rounded-full bg-black/60 p-1.5 text-white hover:bg-black/90 transition-colors"
+                            className="absolute top-1.5 right-1.5 rounded-full bg-black/60 p-1 text-white hover:bg-black/90 transition-colors"
                             title={`Open on ${isItemFb ? "Facebook" : "Instagram"}`}
                           >
-                            <ExternalLink className="size-3" />
+                            <ExternalLink className="size-2.5 sm:size-3" />
                           </a>
                         )}
                       </div>
 
                       {/* Content & Action */}
-                      <div className="p-3.5 flex-1 flex flex-col justify-between text-xs space-y-3">
+                      <div className="p-2.5 sm:p-3.5 flex-1 flex flex-col justify-between text-xs space-y-2.5">
                         <div className="space-y-1">
                           <p className="text-[11px] font-medium text-foreground line-clamp-2 leading-relaxed">
                             {item.caption || "(No caption provided)"}
                           </p>
-                          <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono pt-1">
-                            <span>ID: {item.id.slice(0, 10)}...</span>
-                            <span>{item.publishedAt ? new Date(item.publishedAt).toLocaleDateString() : ""}</span>
+                          <div className="flex items-center justify-between text-[9px] sm:text-[10px] text-muted-foreground font-mono pt-0.5">
+                            <span className="truncate max-w-[65px] min-[390px]:max-w-[85px] sm:max-w-none">ID: {item.id.slice(0, 8)}...</span>
+                            <span className="shrink-0">{item.publishedAt ? new Date(item.publishedAt).toLocaleDateString(undefined, { month: "numeric", day: "numeric" }) : ""}</span>
                           </div>
                         </div>
 
                         {existingAuto ? (
-                          <div className="flex items-center gap-2 w-full pt-1">
+                          <div className="flex items-center gap-1.5 w-full pt-1">
                             <Button
                               size="sm"
                               variant="outline"
                               onClick={() => handleOpenEditAutomation(existingAuto, item)}
-                              className="flex-1 text-xs font-semibold border-emerald-500/50 bg-emerald-50/50 hover:bg-emerald-100/70 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/50 dark:text-emerald-300 min-h-[36px]"
+                              className="flex-1 text-[11px] sm:text-xs font-semibold border-emerald-500/50 bg-emerald-50/50 hover:bg-emerald-100/70 text-emerald-800 dark:border-emerald-700 dark:bg-emerald-950/30 dark:hover:bg-emerald-900/50 dark:text-emerald-300 h-8 sm:h-9 px-1.5 sm:px-2.5 min-w-0"
                             >
-                              <Edit className="size-3.5 mr-1.5 text-emerald-600 dark:text-emerald-400" />
-                              Edit Automation
+                              <Edit className="size-3 sm:size-3.5 mr-1 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                              <span className="truncate">Edit</span>
                             </Button>
                             <Button
                               size="sm"
                               variant="outline"
                               onClick={(e) => handleOpenTestModal(existingAuto, e)}
-                              className="shrink-0 px-2.5 text-xs font-semibold border-primary-accent/40 text-primary-accent hover:bg-primary-accent/10 min-h-[36px]"
+                              className="shrink-0 px-2 sm:px-2.5 text-xs font-semibold border-primary-accent/40 text-primary-accent hover:bg-primary-accent/10 h-8 sm:h-9"
                               title="Test trigger simulation"
                             >
-                              <Sparkles className="size-3.5 mr-1 text-primary-accent" />
-                              <span className="hidden min-[380px]:inline text-[11px]">Test</span>
+                              <Sparkles className="size-3 sm:size-3.5" />
                             </Button>
                           </div>
                         ) : (
                           <Button
                             size="sm"
                             onClick={() => handleOpenBuilderForMedia(item)}
-                            className="w-full text-xs font-semibold bg-primary-accent hover:bg-primary-accent/90 text-white min-h-[36px]"
+                            className="w-full text-[11px] sm:text-xs font-semibold bg-primary-accent hover:bg-primary-accent/90 text-white h-8 sm:h-9 px-2 truncate"
                           >
-                            <Zap className="size-3.5 mr-1.5" />
-                            Create Automation
+                            <Zap className="size-3 sm:size-3.5 mr-1 shrink-0" />
+                            <span className="truncate">Automate</span>
                           </Button>
                         )}
                       </div>
