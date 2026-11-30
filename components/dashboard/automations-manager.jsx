@@ -23,6 +23,7 @@ import {
   History,
   Check,
   X,
+  ChevronLeft,
   ChevronRight,
   Sparkles,
   ArrowRight,
@@ -110,6 +111,43 @@ export function AutomationsManager() {
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState(null);
   const [formSuccess, setFormSuccess] = React.useState(null);
+  const [wizardStep, setWizardStep] = React.useState(1); // 1: Trigger, 2: Public Reply, 3: Direct Message & Done
+
+  const validateStep1 = () => {
+    if (!formName.trim()) {
+      setFormError("Please enter an automation name before proceeding.");
+      return false;
+    }
+    if (formTriggerType === "keyword" && !formKeywords.trim()) {
+      setFormError("Please specify at least one trigger keyword or select 'Any Comment'.");
+      return false;
+    }
+    setFormError(null);
+    return true;
+  };
+
+  const handleNextStep1 = (e) => {
+    if (e) e.preventDefault();
+    if (validateStep1()) {
+      setWizardStep(2);
+    }
+  };
+
+  const validateStep2 = () => {
+    if (formPublicReplyEnabled && !formPublicReplyText.trim()) {
+      setFormError("Please enter a public comment reply message or disable public replies.");
+      return false;
+    }
+    setFormError(null);
+    return true;
+  };
+
+  const handleNextStep2 = (e) => {
+    if (e) e.preventDefault();
+    if (validateStep2()) {
+      setWizardStep(3);
+    }
+  };
 
   const handleToggleKeywordChip = (keyword) => {
     const current = formKeywords
@@ -255,6 +293,7 @@ export function AutomationsManager() {
     );
     setFormError(null);
     setFormSuccess(null);
+    setWizardStep(1);
     setBuilderOpen(true);
   }, [isFacebookAccount]);
 
@@ -293,14 +332,51 @@ export function AutomationsManager() {
     setFormDmText(auto.dmMessageText || auto.dm_message_text || auto.dm_text || "");
     setFormError(null);
     setFormSuccess(null);
+    setWizardStep(1);
     setBuilderOpen(true);
   };
 
   // Submit Automation (Publish or Update)
   const handlePublishAutomation = async (e) => {
-    e.preventDefault();
+    if (e) e.preventDefault();
     setFormError(null);
     setFormSuccess(null);
+
+    // If submitted via Enter on previous steps, advance forward
+    if (wizardStep === 1) {
+      if (validateStep1()) setWizardStep(2);
+      return;
+    }
+    if (wizardStep === 2) {
+      if (validateStep2()) setWizardStep(3);
+      return;
+    }
+
+    if (!formName.trim()) {
+      setWizardStep(1);
+      setFormError("Please enter an automation name before publishing.");
+      return;
+    }
+    if (formTriggerType === "keyword" && !formKeywords.trim()) {
+      setWizardStep(1);
+      setFormError("Please specify at least one trigger keyword or select 'Any Comment'.");
+      return;
+    }
+    if (formPublicReplyEnabled && !formPublicReplyText.trim()) {
+      setWizardStep(2);
+      setFormError("Please enter a public comment reply message or disable public replies.");
+      return;
+    }
+    if (!formPublicReplyEnabled && !formDmEnabled) {
+      setFormError("Please enable at least a Public Comment Reply or a Private DM.");
+      return;
+    }
+    if (formDmEnabled && !formDmText.trim()) {
+      setWizardStep(3);
+      setFormError("Please enter a Direct Message (DM) to send to commenters.");
+      return;
+    }
+
     setSubmitting(true);
 
     try {
@@ -614,7 +690,7 @@ export function AutomationsManager() {
               </Button>
             </Card>
           ) : mediaLoading && mediaItems.length === 0 ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
               {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
                 <div key={i} className="rounded-lg border border-border bg-card overflow-hidden animate-pulse">
                   <div className="aspect-square bg-muted" />
@@ -647,7 +723,11 @@ export function AutomationsManager() {
             </Card>
           ) : (
             <>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+              <div className={`grid gap-3.5 ${
+                mediaItems.length === 1
+                  ? "grid-cols-1 sm:max-w-md"
+                  : "grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4"
+              }`}>
                 {mediaItems.map((item) => {
                   const isVideo = item.mediaType === "VIDEO" || item.mediaType === "REELS";
                   const itemPlatform = item.platform || (isFacebookAccount ? "facebook" : "instagram");
@@ -752,7 +832,7 @@ export function AutomationsManager() {
                         </div>
 
                         {existingAuto ? (
-                          <div className="flex items-center gap-1.5 w-full">
+                          <div className="flex items-center gap-2 w-full pt-1">
                             <Button
                               size="sm"
                               variant="outline"
@@ -766,10 +846,11 @@ export function AutomationsManager() {
                               size="sm"
                               variant="outline"
                               onClick={(e) => handleOpenTestModal(existingAuto, e)}
-                              className="px-2.5 text-xs font-semibold border-primary-accent/40 text-primary-accent hover:bg-primary-accent/10 min-h-[36px]"
+                              className="shrink-0 px-2.5 text-xs font-semibold border-primary-accent/40 text-primary-accent hover:bg-primary-accent/10 min-h-[36px]"
                               title="Test trigger simulation"
                             >
-                              <Sparkles className="size-3.5" />
+                              <Sparkles className="size-3.5 mr-1 text-primary-accent" />
+                              <span className="hidden min-[380px]:inline text-[11px]">Test</span>
                             </Button>
                           </div>
                         ) : (
@@ -1105,7 +1186,7 @@ export function AutomationsManager() {
                   </Badge>
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Set trigger rules, public comment replies, and private DM lead qualification questions.
+                  Step {wizardStep} of 3: {wizardStep === 1 ? "Choose Trigger Rule" : wizardStep === 2 ? "Configure Public Comment Reply" : "Set Up Private DM Lead Gate & Activate"}
                 </p>
               </div>
               <button
@@ -1115,6 +1196,89 @@ export function AutomationsManager() {
               >
                 <X className="size-5" />
               </button>
+            </div>
+
+            {/* 3-Step Wizard Navigation Stepper Tabs */}
+            <div className="border-b border-border bg-muted/20 px-4 py-2.5 sm:px-6">
+              <div className="grid grid-cols-3 gap-2">
+                {/* Step 1 Pill */}
+                <button
+                  type="button"
+                  onClick={() => setWizardStep(1)}
+                  className={`flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg p-2 text-xs font-semibold transition-all border ${
+                    wizardStep === 1
+                      ? "border-primary-accent bg-primary-accent text-white shadow-xs"
+                      : wizardStep > 1
+                      ? "border-emerald-500/40 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span
+                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                      wizardStep === 1
+                        ? "bg-white text-primary-accent"
+                        : wizardStep > 1
+                        ? "bg-emerald-600 text-white"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {wizardStep > 1 ? <Check className="size-3" /> : "1"}
+                  </span>
+                  <span className="truncate">1. Trigger</span>
+                </button>
+
+                {/* Step 2 Pill */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (validateStep1()) setWizardStep(2);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg p-2 text-xs font-semibold transition-all border ${
+                    wizardStep === 2
+                      ? "border-primary-accent bg-primary-accent text-white shadow-xs"
+                      : wizardStep > 2
+                      ? "border-emerald-500/40 bg-emerald-50 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span
+                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                      wizardStep === 2
+                        ? "bg-white text-primary-accent"
+                        : wizardStep > 2
+                        ? "bg-emerald-600 text-white"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    {wizardStep > 2 ? <Check className="size-3" /> : "2"}
+                  </span>
+                  <span className="truncate">2. Public Reply</span>
+                </button>
+
+                {/* Step 3 Pill */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (validateStep1() && validateStep2()) setWizardStep(3);
+                  }}
+                  className={`flex items-center justify-center gap-1.5 sm:gap-2 rounded-lg p-2 text-xs font-semibold transition-all border ${
+                    wizardStep === 3
+                      ? "border-primary-accent bg-primary-accent text-white shadow-xs"
+                      : "border-border bg-card text-muted-foreground hover:bg-muted"
+                  }`}
+                >
+                  <span
+                    className={`flex size-5 shrink-0 items-center justify-center rounded-full text-[10px] font-bold ${
+                      wizardStep === 3
+                        ? "bg-white text-primary-accent"
+                        : "bg-muted text-muted-foreground"
+                    }`}
+                  >
+                    3
+                  </span>
+                  <span className="truncate">3. DM & Activate</span>
+                </button>
+              </div>
             </div>
 
             {/* Modal Form Body */}
@@ -1133,7 +1297,12 @@ export function AutomationsManager() {
                 </div>
               )}
 
-              {/* 1. Selected Post Overview */}
+              {/* ────────────────────────────────────────────────────────── */}
+              {/* PAGE 1: CHOOSE TRIGGER CONDITION (STEP 1)                  */}
+              {/* ────────────────────────────────────────────────────────── */}
+              {wizardStep === 1 && (
+                <div className="space-y-6">
+                  {/* 1. Selected Post Overview */}
               <div className="space-y-2">
                 <span className="font-semibold text-xs text-foreground uppercase tracking-wider text-muted-foreground">
                   1. Selected {isFacebookAccount ? "Facebook Page Post" : "Instagram Post / Reel"}
@@ -1329,9 +1498,29 @@ export function AutomationsManager() {
                 )}
               </div>
 
-              {/* ────────────────────────────────────────────────────────── */}
-              {/* SECTION 2 — PUBLIC COMMENT REPLY                          */}
-              {/* ────────────────────────────────────────────────────────── */}
+              {/* Page 1 Action Footer */}
+              <div className="flex items-center justify-between border-t border-border bg-muted/20 p-4 -mx-5 -mb-5 mt-6 rounded-b-xl">
+                <Button variant="ghost" size="sm" type="button" onClick={() => setBuilderOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleNextStep1}
+                  className="bg-primary-accent hover:bg-primary-accent/90 text-white min-h-[40px] px-5 font-semibold text-xs shadow-xs"
+                >
+                  <span>Next: Public Reply</span>
+                  <ArrowRight className="size-3.5 ml-1.5" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ────────────────────────────────────────────────────────── */}
+          {/* PAGE 2: PUBLIC COMMENT REPLY (STEP 2)                      */}
+          {/* ────────────────────────────────────────────────────────── */}
+          {wizardStep === 2 && (
+            <div className="space-y-6">
               <div className="space-y-3 p-4 rounded-xl border border-border bg-card shadow-xs">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1357,7 +1546,7 @@ export function AutomationsManager() {
                   Posted publicly under the customer&apos;s comment to drive social proof and notify them to check DM.
                 </p>
 
-                {formPublicReplyEnabled && (
+                {formPublicReplyEnabled ? (
                   <div className="space-y-3 pt-1">
                     {/* One-Tap Preset Reply Chips */}
                     <div className="space-y-1.5">
@@ -1410,12 +1599,43 @@ export function AutomationsManager() {
                       </div>
                     </div>
                   </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
+                    Public replies are disabled. When users comment, RawReply will only deliver the private DM lead qualification flow.
+                  </div>
                 )}
               </div>
 
-              {/* ────────────────────────────────────────────────────────── */}
-              {/* SECTION 3 — DIRECT MESSAGE (DM) & DONE                     */}
-              {/* ────────────────────────────────────────────────────────── */}
+              {/* Page 2 Action Footer */}
+              <div className="flex items-center justify-between border-t border-border bg-muted/20 p-4 -mx-5 -mb-5 mt-6 rounded-b-xl">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  type="button"
+                  onClick={() => setWizardStep(1)}
+                  className="text-xs min-h-[40px] px-4 font-semibold"
+                >
+                  <ChevronLeft className="size-3.5 mr-1" />
+                  <span>Back to Trigger</span>
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleNextStep2}
+                  className="bg-primary-accent hover:bg-primary-accent/90 text-white min-h-[40px] px-5 font-semibold text-xs shadow-xs"
+                >
+                  <span>Next: Direct Message</span>
+                  <ArrowRight className="size-3.5 ml-1.5" />
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {/* ────────────────────────────────────────────────────────── */}
+          {/* PAGE 3: DIRECT MESSAGE (DM) & ACTIVATE (STEP 3)           */}
+          {/* ────────────────────────────────────────────────────────── */}
+          {wizardStep === 3 && (
+            <div className="space-y-6">
               <div className="space-y-3 p-4 rounded-xl border border-border bg-card shadow-xs">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2">
@@ -1441,8 +1661,8 @@ export function AutomationsManager() {
                   Delivered straight to the user&apos;s private inbox via Meta Private Replies API to qualify them with their phone number.
                 </p>
 
-                {formDmEnabled && (
-                  <div className="space-y-3 pt-1">
+                {formDmEnabled ? (
+                  <div className="space-y-4 pt-1">
                     {/* Quick DM Starter Presets */}
                     <div className="space-y-1.5">
                       <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
@@ -1454,7 +1674,7 @@ export function AutomationsManager() {
                             key={idx}
                             type="button"
                             onClick={() => handleSetDmPreset(preset)}
-                            className="w-full text-left rounded-lg p-2 text-[11px] transition-colors border border-border bg-muted/20 text-foreground hover:bg-primary-accent/5 hover:border-primary-accent/40"
+                            className="w-full text-left rounded-lg p-2.5 text-[11px] transition-colors border border-border bg-muted/20 text-foreground hover:bg-primary-accent/5 hover:border-primary-accent/40"
                           >
                             <span className="font-bold text-primary-accent mr-1">Preset {idx + 1}:</span>
                             {preset}
@@ -1497,71 +1717,84 @@ export function AutomationsManager() {
                       </div>
                     </div>
                   </div>
+                ) : (
+                  <div className="rounded-lg border border-dashed border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
+                    Private DMs are disabled. When users comment, RawReply will only deliver the public comment reply.
+                  </div>
                 )}
-              </div>
+                </div>
 
-              {/* Automation Flow Diagram Summary */}
-              <div className="p-3.5 rounded-lg border border-border bg-muted/20 flex flex-wrap items-center justify-between gap-2 text-center text-[11px]">
-                <div className="p-2 bg-card rounded border border-border font-semibold">
-                  {selectedAccount?.pageName || `@${selectedAccount?.username}` || "Account"}
+                {/* Automation Flow Diagram Summary */}
+                <div className="p-3.5 rounded-lg border border-border bg-muted/20 flex flex-wrap items-center justify-between gap-2 text-center text-[11px]">
+                  <div className="p-2 bg-card rounded border border-border font-semibold">
+                    {selectedAccount?.pageName || `@${selectedAccount?.username}` || "Account"}
+                  </div>
+                  <ChevronRight className="size-3.5 text-muted-foreground" />
+                  <div className="p-2 bg-card rounded border border-border font-semibold">
+                    Post #{selectedMediaForBuilder?.id?.slice(-6) || "Selected"}
+                  </div>
+                  <ChevronRight className="size-3.5 text-muted-foreground" />
+                  <div className="p-2 bg-card rounded border border-border font-semibold">
+                    {formTriggerType === "any" ? "Any Comment" : `Keywords (${formKeywords || "*"})`}
+                  </div>
+                  <ChevronRight className="size-3.5 text-muted-foreground" />
+                  <div
+                    className={`p-2 rounded border font-semibold ${
+                      formPublicReplyEnabled
+                        ? "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300"
+                        : "bg-muted text-muted-foreground opacity-60"
+                    }`}
+                  >
+                    Public Reply
+                  </div>
+                  <ChevronRight className="size-3.5 text-muted-foreground" />
+                  <div
+                    className={`p-2 rounded border font-semibold ${
+                      formDmEnabled
+                        ? isFacebookAccount
+                          ? "bg-blue-50 text-[#1877F2] border-blue-300"
+                          : "bg-primary-accent/10 text-primary-accent border-primary-accent/30"
+                        : "bg-muted text-muted-foreground opacity-60"
+                    }`}
+                  >
+                    Private DM Lead Gate
+                  </div>
                 </div>
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-                <div className="p-2 bg-card rounded border border-border font-semibold">
-                  Post #{selectedMediaForBuilder?.id?.slice(-6) || "Selected"}
-                </div>
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-                <div className="p-2 bg-card rounded border border-border font-semibold">
-                  {formTriggerType === "any" ? "Any Comment" : `Keywords (${formKeywords || "*"})`}
-                </div>
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-                <div
-                  className={`p-2 rounded border font-semibold ${
-                    formPublicReplyEnabled
-                      ? "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300"
-                      : "bg-muted text-muted-foreground opacity-60"
-                  }`}
-                >
-                  Public Reply
-                </div>
-                <ChevronRight className="size-3.5 text-muted-foreground" />
-                <div
-                  className={`p-2 rounded border font-semibold ${
-                    formDmEnabled
-                      ? isFacebookAccount
-                        ? "bg-blue-50 text-[#1877F2] border-blue-300"
-                        : "bg-primary-accent/10 text-primary-accent border-primary-accent/30"
-                      : "bg-muted text-muted-foreground opacity-60"
-                  }`}
-                >
-                  Private DM Lead Gate
+
+                {/* Page 3 Action Footer */}
+                <div className="flex items-center justify-between border-t border-border bg-muted/20 p-4 -mx-5 -mb-5 mt-6 rounded-b-xl">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    onClick={() => setWizardStep(2)}
+                    className="text-xs min-h-[40px] px-4 font-semibold"
+                  >
+                    <ChevronLeft className="size-3.5 mr-1" />
+                    <span>Back to Reply</span>
+                  </Button>
+
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={submitting}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white min-h-[40px] px-6 font-bold shadow-xs text-xs"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                        <span>Saving Automation...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="size-4 mr-1.5" />
+                        <span>{editingAutomation ? "Save Changes" : "Save Automation & Activate"}</span>
+                      </>
+                    )}
+                  </Button>
                 </div>
               </div>
-
-              {/* Prominent Save / Done Action Bar */}
-              <div className="p-4 border-t border-border bg-muted/20 flex items-center justify-between gap-3 pt-4 rounded-b-xl">
-                <Button variant="ghost" size="sm" type="button" onClick={() => setBuilderOpen(false)}>
-                  Cancel
-                </Button>
-
-                <Button
-                  type="submit"
-                  size="sm"
-                  disabled={submitting}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white min-h-[40px] px-6 font-bold shadow-xs text-xs"
-                >
-                  {submitting ? (
-                    <>
-                      <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                      Saving Automation...
-                    </>
-                  ) : (
-                    <>
-                      <Check className="size-4 mr-1.5" />
-                      {editingAutomation ? "Save Changes" : "Save Automation"}
-                    </>
-                  )}
-                </Button>
-              </div>
+            )}
             </form>
           </div>
         </div>

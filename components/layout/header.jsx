@@ -85,8 +85,9 @@ export function DashboardHeader({ onToggleSidebar }) {
   };
 
   return (
-    <header className="sticky top-0 z-30 flex h-14 w-full items-center justify-between border-b border-border bg-card/95 px-4 backdrop-blur-sm sm:px-6">
-      {/* Left: Mobile Toggle & Breadcrumb */}
+    <header className="sticky top-0 z-30 w-full border-b border-border bg-card/95 backdrop-blur-sm">
+      <div className="mx-auto flex h-14 w-full max-w-6xl items-center justify-between px-4 sm:px-6 lg:px-8">
+        {/* Left: Mobile Toggle & Breadcrumb */}
       <div className="flex items-center gap-3">
         <Button
           variant="ghost"
@@ -284,6 +285,7 @@ export function DashboardHeader({ onToggleSidebar }) {
             </Button>
           </div>
         )}
+      </div>
       </div>
     </header>
   );
