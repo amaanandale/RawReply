@@ -30,7 +30,7 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
   const searchParams = useSearchParams();
   const [accounts, setAccounts] = React.useState(initialAccounts || []);
   const [isDisconnecting, setIsDisconnecting] = React.useState(null);
-  const [isVerifyingWebhooks, setIsVerifyingWebhooks] = React.useState(null);
+  const [isSyncingWebhooks, setIsSyncingWebhooks] = React.useState(null);
   const [actionMessage, setActionMessage] = React.useState(null);
   const [selectedFilter, setSelectedFilter] = React.useState("all");
   const popupRef = React.useRef(null);
@@ -64,27 +64,30 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
     }
   }, [connectedParam, router]);
 
-  async function handleVerifyWebhooks(accountId) {
-    setIsVerifyingWebhooks(accountId);
+  async function handleSyncWebhooks(accountId) {
+    setIsSyncingWebhooks(accountId);
     try {
-      const res = await fetch("/api/accounts/subscribe-webhooks", {
+      const res = await fetch(`/api/accounts/${accountId}/sync-webhooks`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ accountId }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Failed to verify webhooks");
+      if (!res.ok) throw new Error(data.error || "Failed to sync webhooks");
       setActionMessage({
         type: "success",
-        text: "Webhooks successfully subscribed and verified with Meta Graph API!",
+        text: data.message || "Webhooks successfully synced and verified with Meta Graph API!",
       });
+      // Refresh accounts list
+      fetch("/api/accounts")
+        .then((r) => r.ok ? r.json() : null)
+        .then((resData) => { if (resData?.accounts) setAccounts(resData.accounts); })
+        .catch(() => {});
     } catch (err) {
       setActionMessage({
         type: "error",
-        text: `Webhook verification note: ${err.message}`,
+        text: `Sync Webhooks note: ${err.message}`,
       });
     } finally {
-      setIsVerifyingWebhooks(null);
+      setIsSyncingWebhooks(null);
     }
   }
 
@@ -653,12 +656,12 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
                     <Button
                       variant="outline"
                       size="xs"
-                      onClick={() => handleVerifyWebhooks(acc.id)}
-                      disabled={isVerifyingWebhooks === acc.id}
-                      className="text-xs"
+                      onClick={() => handleSyncWebhooks(acc.id)}
+                      disabled={isSyncingWebhooks === acc.id}
+                      className="text-xs font-semibold text-emerald-800 border-emerald-300 hover:bg-emerald-50 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950/40"
                     >
-                      <RefreshCw className={`size-3 mr-1 ${isVerifyingWebhooks === acc.id ? "animate-spin" : ""}`} />
-                      {isVerifyingWebhooks === acc.id ? "Verifying..." : "Verify Webhooks"}
+                      <RefreshCw className={`size-3 mr-1 ${isSyncingWebhooks === acc.id ? "animate-spin" : ""}`} />
+                      {isSyncingWebhooks === acc.id ? "Syncing..." : "Sync Webhooks"}
                     </Button>
                     <Button
                       variant="ghost"

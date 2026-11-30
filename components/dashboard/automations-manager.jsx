@@ -36,6 +36,21 @@ import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 
+const QUICK_KEYWORD_CHIPS = ["PRICE", "DETAILS", "LINK", "SEND", "INFO", "LOCATION", "BROCHURE"];
+
+const PUBLIC_REPLY_PRESETS = [
+  "Sent you the details in DM! 📩",
+  "Check your DM! ✨",
+  "Just messaged you the link! 🙌",
+  "Shared all info in your inbox ✅",
+];
+
+const DM_STARTER_PRESETS = [
+  "Hi! Thanks for reaching out. Please reply with your phone number so our team can send you the full details.",
+  "Hey there! Here is the link you requested. Reply with your phone number for our special discount!",
+  "Hello! Thanks for your comment. Please share your phone number so we can connect you with an expert right away.",
+];
+
 export function AutomationsManager() {
   const searchParams = useSearchParams();
   const selectPostParam = searchParams.get("selectPost");
@@ -95,6 +110,31 @@ export function AutomationsManager() {
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState(null);
   const [formSuccess, setFormSuccess] = React.useState(null);
+
+  const handleToggleKeywordChip = (keyword) => {
+    const current = formKeywords
+      ? formKeywords.split(",").map((k) => k.trim()).filter(Boolean)
+      : [];
+    const lower = keyword.toLowerCase();
+    const exists = current.some((k) => k.toLowerCase() === lower);
+    let next;
+    if (exists) {
+      next = current.filter((k) => k.toLowerCase() !== lower);
+    } else {
+      next = [...current, keyword];
+    }
+    setFormKeywords(next.join(", "));
+  };
+
+  const handleSetPublicReplyPreset = (text) => {
+    setFormPublicReplyText(text);
+    if (!formPublicReplyEnabled) setFormPublicReplyEnabled(true);
+  };
+
+  const handleSetDmPreset = (text) => {
+    setFormDmText(text);
+    if (!formDmEnabled) setFormDmEnabled(true);
+  };
 
   // 1. Load Connected Social Accounts (Instagram + Facebook)
   const fetchAccounts = React.useCallback(async () => {
@@ -574,7 +614,7 @@ export function AutomationsManager() {
               </Button>
             </Card>
           ) : mediaLoading && mediaItems.length === 0 ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {[1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
                 <div key={i} className="rounded-lg border border-border bg-card overflow-hidden animate-pulse">
                   <div className="aspect-square bg-muted" />
@@ -607,7 +647,7 @@ export function AutomationsManager() {
             </Card>
           ) : (
             <>
-              <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 {mediaItems.map((item) => {
                   const isVideo = item.mediaType === "VIDEO" || item.mediaType === "REELS";
                   const itemPlatform = item.platform || (isFacebookAccount ? "facebook" : "instagram");
@@ -1148,30 +1188,47 @@ export function AutomationsManager() {
                 />
               </div>
 
-              {/* 3. Trigger Configuration */}
-              <div className="space-y-3">
-                <span className="font-semibold text-xs text-foreground uppercase tracking-wider text-muted-foreground">
-                  3. Trigger Condition
-                </span>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {/* ────────────────────────────────────────────────────────── */}
+              {/* SECTION 1 — CHOOSE TRIGGER                                */}
+              {/* ────────────────────────────────────────────────────────── */}
+              <div className="space-y-3 p-4 rounded-xl border border-border bg-card shadow-xs">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-6 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-xs">
+                      1
+                    </span>
+                    <h3 className="font-bold text-sm text-foreground">
+                      Section 1 — Choose Trigger Condition
+                    </h3>
+                  </div>
+                  <Badge variant="outline" className="text-[10px] uppercase font-semibold">
+                    Step 1 of 3
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Select whether to reply to every incoming comment or target specific buyer keywords.
+                </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   <div
                     onClick={() => setFormTriggerType("any")}
                     className={`p-3.5 rounded-lg border cursor-pointer transition-all ${
                       formTriggerType === "any"
-                        ? "border-primary-accent bg-primary-accent/5 ring-1 ring-primary-accent"
-                        : "border-border bg-card hover:border-primary-accent/40"
+                        ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 ring-1 ring-emerald-500"
+                        : "border-border bg-card hover:border-emerald-500/40"
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-foreground">Option A: Any Comment</span>
+                      <span className="font-bold text-foreground text-xs">Any Comment</span>
                       <input
                         type="radio"
                         checked={formTriggerType === "any"}
                         onChange={() => setFormTriggerType("any")}
+                        className="text-emerald-600 focus:ring-emerald-500"
                       />
                     </div>
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                      Responds to every incoming comment on this post, initiating the qualification workflow.
+                      Responds to every user who comments on this post, maximizing lead generation.
                     </p>
                   </div>
 
@@ -1179,42 +1236,73 @@ export function AutomationsManager() {
                     onClick={() => setFormTriggerType("keyword")}
                     className={`p-3.5 rounded-lg border cursor-pointer transition-all ${
                       formTriggerType === "keyword"
-                        ? "border-primary-accent bg-primary-accent/5 ring-1 ring-primary-accent"
-                        : "border-border bg-card hover:border-primary-accent/40"
+                        ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 ring-1 ring-emerald-500"
+                        : "border-border bg-card hover:border-emerald-500/40"
                     }`}
                   >
                     <div className="flex items-center justify-between mb-1">
-                      <span className="font-bold text-foreground">Option B & C: Specific Keywords</span>
+                      <span className="font-bold text-foreground text-xs">Specific Keywords</span>
                       <input
                         type="radio"
                         checked={formTriggerType === "keyword"}
                         onChange={() => setFormTriggerType("keyword")}
+                        className="text-emerald-600 focus:ring-emerald-500"
                       />
                     </div>
                     <p className="text-[11px] text-muted-foreground leading-relaxed">
-                      Triggers only when a comment contains configured keywords (e.g. &ldquo;price&rdquo;, &ldquo;details&rdquo;, &ldquo;info&rdquo;).
+                      Triggers only when a comment contains buyer keywords (e.g. PRICE, DETAILS, LINK).
                     </p>
                   </div>
                 </div>
 
                 {formTriggerType === "keyword" && (
-                  <div className="p-3.5 rounded-lg border border-border bg-muted/20 space-y-3">
+                  <div className="p-3.5 rounded-lg border border-border bg-muted/20 space-y-3 mt-2">
                     <div>
-                      <label className="text-[11px] font-semibold text-foreground block mb-1">
-                        Trigger Keywords (Comma separated)
-                      </label>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-[11px] font-semibold text-foreground">
+                          Trigger Keywords (Comma separated)
+                        </label>
+                        <span className="text-[10px] text-muted-foreground">Click quick-pick chips below</span>
+                      </div>
                       <Input
                         value={formKeywords}
                         onChange={(e) => setFormKeywords(e.target.value)}
-                        placeholder="e.g. price, details, cost, link, buy"
-                        className="text-xs"
+                        placeholder="e.g. PRICE, DETAILS, LINK, SEND"
+                        className="text-xs bg-card"
                       />
-                      <p className="text-[10px] text-muted-foreground mt-1">
-                        Case-insensitive matching. Multiple keywords will match if ANY of them are present.
-                      </p>
                     </div>
 
-                    <div className="flex items-center gap-4 pt-1">
+                    {/* Quick-Pick Keyword Chips */}
+                    <div className="space-y-1.5 pt-1">
+                      <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                        Quick-Pick Keyword Chips:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {QUICK_KEYWORD_CHIPS.map((chip) => {
+                          const isActive = formKeywords
+                            .toLowerCase()
+                            .split(",")
+                            .map((k) => k.trim())
+                            .includes(chip.toLowerCase());
+                          return (
+                            <button
+                              key={chip}
+                              type="button"
+                              onClick={() => handleToggleKeywordChip(chip)}
+                              className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-all border ${
+                                isActive
+                                  ? "bg-emerald-600 text-white border-emerald-600 shadow-xs"
+                                  : "bg-card text-foreground border-border hover:border-emerald-500/60 hover:bg-muted/40"
+                              }`}
+                            >
+                              +{chip}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-4 pt-1 border-t border-border/60">
                       <label className="text-[11px] font-semibold text-foreground">Matching Style:</label>
                       <label className="flex items-center gap-1.5 text-xs text-foreground cursor-pointer">
                         <input
@@ -1241,17 +1329,19 @@ export function AutomationsManager() {
                 )}
               </div>
 
-              {/* 4. Public Comment Reply Section */}
-              <div className="space-y-3 p-4 rounded-lg border border-border bg-card">
+              {/* ────────────────────────────────────────────────────────── */}
+              {/* SECTION 2 — PUBLIC COMMENT REPLY                          */}
+              {/* ────────────────────────────────────────────────────────── */}
+              <div className="space-y-3 p-4 rounded-xl border border-border bg-card shadow-xs">
                 <div className="flex items-center justify-between">
-                  <div>
-                    <h4 className="font-bold text-xs text-foreground flex items-center gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-6 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-xs">
+                      2
+                    </span>
+                    <h3 className="font-bold text-sm text-foreground flex items-center gap-2">
                       <MessageSquare className="size-4 text-emerald-600" />
-                      4. Public Comment Reply
-                    </h4>
-                    <p className="text-[11px] text-muted-foreground">
-                      This response is posted publicly under the user&apos;s comment on {isFacebookAccount ? "Facebook" : "Instagram"}.
-                    </p>
+                      Section 2 — Public Comment Reply
+                    </h3>
                   </div>
                   <label className="flex items-center gap-2 cursor-pointer font-medium text-xs">
                     <input
@@ -1263,53 +1353,79 @@ export function AutomationsManager() {
                     <span>{formPublicReplyEnabled ? "Enabled" : "Disabled"}</span>
                   </label>
                 </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Posted publicly under the customer&apos;s comment to drive social proof and notify them to check DM.
+                </p>
 
                 {formPublicReplyEnabled && (
-                  <div className="space-y-2 pt-2">
-                    <textarea
-                      rows={2}
-                      value={formPublicReplyText}
-                      onChange={(e) => setFormPublicReplyText(e.target.value)}
-                      placeholder="e.g. Thanks for your comment! I just sent you a DM with the details."
-                      className="w-full rounded-md border border-input bg-card p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent"
-                      maxLength={300}
-                    />
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                      <span>Live Public Comment Preview:</span>
-                      <span>{formPublicReplyText.length}/300 characters</span>
+                  <div className="space-y-3 pt-1">
+                    {/* One-Tap Preset Reply Chips */}
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                        One-Tap Preset Replies:
+                      </span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {PUBLIC_REPLY_PRESETS.map((preset) => (
+                          <button
+                            key={preset}
+                            type="button"
+                            onClick={() => handleSetPublicReplyPreset(preset)}
+                            className="rounded-full px-2.5 py-1 text-[11px] font-medium transition-colors border border-border bg-muted/30 text-foreground hover:bg-emerald-50 hover:text-emerald-900 hover:border-emerald-300 dark:hover:bg-emerald-950/40 dark:hover:text-emerald-300 text-left"
+                          >
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <textarea
+                        rows={2}
+                        value={formPublicReplyText}
+                        onChange={(e) => setFormPublicReplyText(e.target.value)}
+                        placeholder="e.g. Sent you the details in DM! 📩"
+                        className="w-full rounded-md border border-input bg-card p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent"
+                        maxLength={300}
+                      />
+                      <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                        <span>Live Public Comment Preview:</span>
+                        <span>{formPublicReplyText.length}/300 characters</span>
+                      </div>
                     </div>
 
                     {/* Comment Reply Preview Box */}
-                    <div className="p-3 rounded bg-muted/40 border border-border/80 flex items-start gap-2.5">
+                    <div className="p-3 rounded-lg bg-muted/40 border border-border/80 flex items-start gap-2.5">
                       <div
-                        className={`size-6 rounded-full text-white flex items-center justify-center text-[10px] font-bold ${
+                        className={`size-6 rounded-full text-white flex items-center justify-center text-[10px] font-bold shrink-0 ${
                           isFacebookAccount ? "bg-[#1877F2]" : "bg-primary-accent"
                         }`}
                       >
                         {selectedAccount?.pageName?.[0] || selectedAccount?.username?.[0]?.toUpperCase() || "R"}
                       </div>
-                      <div className="text-[11px]">
+                      <div className="text-[11px] min-w-0">
                         <span className="font-bold text-foreground">
                           {isFacebookAccount ? selectedAccount?.pageName : `@${selectedAccount?.username || "your_brand"}`}
                         </span>
-                        <p className="text-foreground mt-0.5">{formPublicReplyText || "..."}</p>
+                        <p className="text-foreground mt-0.5 break-words">{formPublicReplyText || "..."}</p>
                       </div>
                     </div>
                   </div>
                 )}
               </div>
 
-              {/* 5. Private DM Section (Lead Qualification Prompt) */}
-              <div className="space-y-3 p-4 rounded-lg border border-border bg-card">
+              {/* ────────────────────────────────────────────────────────── */}
+              {/* SECTION 3 — DIRECT MESSAGE (DM) & DONE                     */}
+              {/* ────────────────────────────────────────────────────────── */}
+              <div className="space-y-3 p-4 rounded-xl border border-border bg-card shadow-xs">
                 <div className="flex items-center justify-between">
-                  <div>
-                    <h4 className="font-bold text-xs text-foreground flex items-center gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="flex size-6 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-xs">
+                      3
+                    </span>
+                    <h3 className="font-bold text-sm text-foreground flex items-center gap-2">
                       <Send className="size-4 text-primary-accent" />
-                      5. Private Direct Message (Lead Qualification Prompt)
-                    </h4>
-                    <p className="text-[11px] text-muted-foreground">
-                      Sent automatically via official {isFacebookAccount ? "Facebook Messenger" : "Instagram DM"} API to collect verified contact details.
-                    </p>
+                      Section 3 — Direct Message (DM) & Done
+                    </h3>
                   </div>
                   <label className="flex items-center gap-2 cursor-pointer font-medium text-xs">
                     <input
@@ -1321,20 +1437,45 @@ export function AutomationsManager() {
                     <span>{formDmEnabled ? "Enabled" : "Disabled"}</span>
                   </label>
                 </div>
+                <p className="text-[11px] text-muted-foreground">
+                  Delivered straight to the user&apos;s private inbox via Meta Private Replies API to qualify them with their phone number.
+                </p>
 
                 {formDmEnabled && (
-                  <div className="space-y-2 pt-2">
-                    <textarea
-                      rows={3}
-                      value={formDmText}
-                      onChange={(e) => setFormDmText(e.target.value)}
-                      placeholder="e.g. Hi! Thanks for reaching out. Please reply with your phone number so our team can send you the full details."
-                      className="w-full rounded-md border border-input bg-card p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent"
-                      maxLength={1000}
-                    />
-                    <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                      <span>Live Private DM Preview (Requires customer mobile number):</span>
-                      <span>{formDmText.length}/1000 characters</span>
+                  <div className="space-y-3 pt-1">
+                    {/* Quick DM Starter Presets */}
+                    <div className="space-y-1.5">
+                      <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
+                        Quick DM Starter Presets:
+                      </span>
+                      <div className="space-y-1.5">
+                        {DM_STARTER_PRESETS.map((preset, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => handleSetDmPreset(preset)}
+                            className="w-full text-left rounded-lg p-2 text-[11px] transition-colors border border-border bg-muted/20 text-foreground hover:bg-primary-accent/5 hover:border-primary-accent/40"
+                          >
+                            <span className="font-bold text-primary-accent mr-1">Preset {idx + 1}:</span>
+                            {preset}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <textarea
+                        rows={3}
+                        value={formDmText}
+                        onChange={(e) => setFormDmText(e.target.value)}
+                        placeholder="e.g. Hi! Thanks for reaching out. Please reply with your phone number so our team can send you the full details."
+                        className="w-full rounded-md border border-input bg-card p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent"
+                        maxLength={1000}
+                      />
+                      <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                        <span>Live Private DM Preview (Requires customer mobile number):</span>
+                        <span>{formDmText.length}/1000 characters</span>
+                      </div>
                     </div>
 
                     {/* DM Chat Mockup Preview */}
@@ -1359,50 +1500,45 @@ export function AutomationsManager() {
                 )}
               </div>
 
-              {/* 6. Visual Workflow Diagram */}
-              <div className="space-y-2">
-                <span className="font-semibold text-xs text-foreground uppercase tracking-wider text-muted-foreground">
-                  6. Automation Flow Preview
-                </span>
-                <div className="p-3.5 rounded-lg border border-border bg-muted/20 flex flex-wrap items-center justify-between gap-2 text-center text-[11px]">
-                  <div className="p-2 bg-card rounded border border-border font-semibold">
-                    {selectedAccount?.pageName || `@${selectedAccount?.username}` || "Account"}
-                  </div>
-                  <ChevronRight className="size-3.5 text-muted-foreground" />
-                  <div className="p-2 bg-card rounded border border-border font-semibold">
-                    Post #{selectedMediaForBuilder?.id?.slice(-6) || "Selected"}
-                  </div>
-                  <ChevronRight className="size-3.5 text-muted-foreground" />
-                  <div className="p-2 bg-card rounded border border-border font-semibold">
-                    {formTriggerType === "any" ? "Any Comment" : `Keywords (${formKeywords || "*"})`}
-                  </div>
-                  <ChevronRight className="size-3.5 text-muted-foreground" />
-                  <div
-                    className={`p-2 rounded border font-semibold ${
-                      formPublicReplyEnabled
-                        ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-                        : "bg-muted text-muted-foreground opacity-60"
-                    }`}
-                  >
-                    Public Reply
-                  </div>
-                  <ChevronRight className="size-3.5 text-muted-foreground" />
-                  <div
-                    className={`p-2 rounded border font-semibold ${
-                      formDmEnabled
-                        ? isFacebookAccount
-                          ? "bg-blue-50 text-[#1877F2] border-blue-300"
-                          : "bg-primary-accent/10 text-primary-accent border-primary-accent/30"
-                        : "bg-muted text-muted-foreground opacity-60"
-                    }`}
-                  >
-                    Private DM Lead Gate
-                  </div>
+              {/* Automation Flow Diagram Summary */}
+              <div className="p-3.5 rounded-lg border border-border bg-muted/20 flex flex-wrap items-center justify-between gap-2 text-center text-[11px]">
+                <div className="p-2 bg-card rounded border border-border font-semibold">
+                  {selectedAccount?.pageName || `@${selectedAccount?.username}` || "Account"}
+                </div>
+                <ChevronRight className="size-3.5 text-muted-foreground" />
+                <div className="p-2 bg-card rounded border border-border font-semibold">
+                  Post #{selectedMediaForBuilder?.id?.slice(-6) || "Selected"}
+                </div>
+                <ChevronRight className="size-3.5 text-muted-foreground" />
+                <div className="p-2 bg-card rounded border border-border font-semibold">
+                  {formTriggerType === "any" ? "Any Comment" : `Keywords (${formKeywords || "*"})`}
+                </div>
+                <ChevronRight className="size-3.5 text-muted-foreground" />
+                <div
+                  className={`p-2 rounded border font-semibold ${
+                    formPublicReplyEnabled
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300"
+                      : "bg-muted text-muted-foreground opacity-60"
+                  }`}
+                >
+                  Public Reply
+                </div>
+                <ChevronRight className="size-3.5 text-muted-foreground" />
+                <div
+                  className={`p-2 rounded border font-semibold ${
+                    formDmEnabled
+                      ? isFacebookAccount
+                        ? "bg-blue-50 text-[#1877F2] border-blue-300"
+                        : "bg-primary-accent/10 text-primary-accent border-primary-accent/30"
+                      : "bg-muted text-muted-foreground opacity-60"
+                  }`}
+                >
+                  Private DM Lead Gate
                 </div>
               </div>
 
-              {/* Modal Actions */}
-              <div className="p-4 border-t border-border bg-muted/20 flex items-center justify-between gap-3 pt-4">
+              {/* Prominent Save / Done Action Bar */}
+              <div className="p-4 border-t border-border bg-muted/20 flex items-center justify-between gap-3 pt-4 rounded-b-xl">
                 <Button variant="ghost" size="sm" type="button" onClick={() => setBuilderOpen(false)}>
                   Cancel
                 </Button>
@@ -1411,17 +1547,17 @@ export function AutomationsManager() {
                   type="submit"
                   size="sm"
                   disabled={submitting}
-                  className="bg-primary-accent hover:bg-primary-accent/90 text-white min-h-[38px] px-5"
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white min-h-[40px] px-6 font-bold shadow-xs text-xs"
                 >
                   {submitting ? (
                     <>
                       <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                      Publishing to {isFacebookAccount ? "Facebook Page" : "Instagram"}...
+                      Saving Automation...
                     </>
                   ) : (
                     <>
-                      <Check className="size-3.5 mr-1.5" />
-                      {editingAutomation ? "Save Changes" : "Publish & Activate Automation"}
+                      <Check className="size-4 mr-1.5" />
+                      {editingAutomation ? "Save Changes" : "Save Automation"}
                     </>
                   )}
                 </Button>

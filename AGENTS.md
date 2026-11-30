@@ -96,9 +96,10 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
 4. **Automation Platform Isolation**:
    - Active automations strictly filter by account and platform: Instagram automations (`platform = 'instagram'`) and Facebook Page automations (`platform = 'facebook_page'` / `facebook`) execute through their respective Graph API endpoints and webhook channels without cross-contamination.
 
-5. **Media Synchronization & Webhooks**:
+5. **Media Synchronization & Multi-Account Webhooks**:
    - Immediately fetches up to 24 recent posts and Reels and caches in Neon `instagram_media`.
-   - Webhooks can be verified and subscribed via `/api/accounts/subscribe-webhooks`.
+   - Every connected account is automatically subscribed to Meta webhooks (`comments`, `messages`) upon authorization using its own decrypted access token.
+   - On-demand webhook synchronization can be triggered per-account card via `POST /api/accounts/[id]/sync-webhooks`.
 
 6. **Account Slots**:
    - Enforces a maximum limit of **4 connected accounts** per customer organization workspace.
@@ -120,6 +121,7 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
                ▼
    [Payload Parser & Normalizer]
    Extracts comment_id, post_id, text, commenter_id, username
+   Matches exact active account across `id`, `instagram_business_id`, `instagram_user_id`, `page_id`, and `facebook_page_id`
    Ignores self-comments (commenter_id === account_id)
                │
                ▼
@@ -131,22 +133,31 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
      - 'keyword': checks case-insensitive comma-separated keywords
                │
                ▼
-   [Automation Execution]
+   [Automation Execution & Token Decryption]
    1. Records comment in `comments` table
-   2. If public reply enabled:
+   2. Decrypts exact matched account's AES-256-GCM access tokens
+   3. If public reply enabled:
       POST https://graph.facebook.com/v21.0/{comment_id}/replies
-      body: { message: publicReplyText }
-   3. If private DM enabled:
-      POST https://graph.facebook.com/v21.0/{instagramAccountId}/messages
+      body: { message: publicReplyText, access_token: exactAccountToken }
+   4. If private DM enabled:
+      POST https://graph.facebook.com/v21.0/me/messages (with fallback to /{targetId}/messages)
       body: { recipient: { comment_id: comment_id }, message: { text: dmText } }
-   4. Records execution status in `automation_executions`
-   5. Logs any Graph API errors to `system_errors` with category 'META_API'
+   5. Records execution status in `automation_executions` and `automation_logs`
+   6. Logs any Graph API errors to `system_errors` and `automation_logs`
 ```
 
 ### Automation Execution Logging & Diagnostics
-- **`automation_executions`**: Logs every trigger execution with `status` (`completed`, `failed`), `public_reply_sent`, `dm_sent`, `trigger_text`, and execution duration.
-- **`system_errors`**: Captures Graph API error codes (e.g. error 10 / subcode 2534027 messaging window, permission errors) with full stack and metadata.
+- **`automation_executions` & `automation_logs`**: Logs every trigger execution with `platform` (`instagram`, `facebook_page`), `account_username`, `automation_name`, `trigger_type` (`comment`, `dm`), `status` (`success`, `partial_error`, `failed`), `step_failed` (`webhook_lookup`, `comment_reply`, `private_dm`, `token_expired`), `error_code`, `error_message` (verbatim Meta Graph API error), and execution duration.
+- **Dashboard Automation & Error Logs Section (`components/dashboard/automation-logs-section.jsx`)**: Real-time diagnostic viewer on `/dashboard` and `/dashboard/activity` featuring Platform filter pills (All, Instagram, Facebook Page), Status filter pills (All, Errors Only, Delivered), and human-readable badges (Messaging Window Closed, Token Expired, Missing Permission, Action Blocked).
 - **Test Simulator (`/api/automations/test-simulate`)**: Diagnostic API allowing users to test trigger keyword matching, comment reply formatting, and DM payload construction directly in the UI without waiting for live Meta events.
+
+---
+
+## 3-Section Guided Automation Workflow
+The automation builder (`components/dashboard/automations-manager.jsx`) guides the user through three simple steps:
+1. **Section 1 — Choose Trigger Condition**: Any Comment vs. Specific Keywords with quick-pick chips (`PRICE`, `DETAILS`, `LINK`, `SEND`, `INFO`, `LOCATION`, `BROCHURE`).
+2. **Section 2 — Public Comment Reply**: Editable input with one-tap preset reply chips (`"Sent you the details in DM! 📩"`, `"Check your DM! ✨"`, `"Just messaged you the link! 🙌"`, `"Shared all info in your inbox ✅"`).
+3. **Section 3 — Direct Message (DM) & Done**: Editable DM message textarea with starter presets, live chat bubble preview, and prominent "Save Automation" / "Done" activation CTA.
 
 ---
 

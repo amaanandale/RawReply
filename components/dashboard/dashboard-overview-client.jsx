@@ -35,6 +35,7 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter }
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
+import { AutomationLogsSection } from "@/components/dashboard/automation-logs-section";
 
 export function DashboardOverviewClient({ initialOverviewData }) {
   const router = useRouter();
@@ -688,7 +689,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
           </Card>
         ) : mediaLoading ? (
           /* Shimmer Loading Grid */
-          <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
             {[1, 2, 3, 4].map((i) => (
               <div key={i} className="rounded-xl border border-border bg-card p-3 space-y-2.5 animate-pulse">
                 <div className="aspect-square w-full rounded-lg bg-muted" />
@@ -720,7 +721,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
           </Card>
         ) : (
           /* Live Media Grid */
-          <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4">
             {filteredMedia.map((item) => {
               const isVideo = item.mediaType === "VIDEO";
               const displayImage = item.thumbnailUrl || item.mediaUrl;
@@ -843,6 +844,9 @@ export function DashboardOverviewClient({ initialOverviewData }) {
           </div>
         )}
       </div>
+
+      {/* Real-Time Automation & Error Logs Section */}
+      <AutomationLogsSection />
 
       {/* Quick Automation Builder Modal */}
       {quickBuilderOpen && selectedPost && (
@@ -1033,8 +1037,8 @@ export function DashboardOverviewClient({ initialOverviewData }) {
 
 function ChecklistStep({ step, title, description, href, actionLabel, completed, isLink = true, onAction }) {
   return (
-    <div className="flex items-start justify-between gap-4 rounded-md border border-border p-3 transition-colors hover:bg-muted/20">
-      <div className="flex items-start gap-3">
+    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 rounded-md border border-border p-3 transition-colors hover:bg-muted/20">
+      <div className="flex items-start gap-3 min-w-0">
         <div className="flex size-5 shrink-0 items-center justify-center rounded-full bg-muted text-xs font-semibold text-muted-foreground mt-0.5">
           {completed ? (
             <CheckCircle2 className="size-4 text-emerald-600 dark:text-emerald-400" />
@@ -1042,30 +1046,32 @@ function ChecklistStep({ step, title, description, href, actionLabel, completed,
             <span>{step}</span>
           )}
         </div>
-        <div>
-          <h4 className="text-xs font-semibold text-foreground">{title}</h4>
-          <p className="mt-0.5 text-[11px] text-muted-foreground leading-normal">
+        <div className="min-w-0 flex-1">
+          <h4 className="text-xs font-semibold text-foreground truncate sm:whitespace-normal">{title}</h4>
+          <p className="mt-0.5 text-[11px] text-muted-foreground leading-normal line-clamp-2 sm:line-clamp-none">
             {description}
           </p>
         </div>
       </div>
-      {completed ? (
-        <Badge variant="outline" className="text-emerald-700 bg-emerald-50 border-emerald-200 shrink-0 text-xs">
-          {actionLabel}
-        </Badge>
-      ) : onAction ? (
-        <Button variant="outline" size="xs" onClick={onAction} className="shrink-0">
-          {actionLabel}
-        </Button>
-      ) : isLink ? (
-        <Button variant="outline" size="xs" asChild className="shrink-0">
-          <Link href={href}>{actionLabel}</Link>
-        </Button>
-      ) : (
-        <Badge variant="outline" className="text-emerald-700 bg-emerald-50 border-emerald-200 shrink-0 text-xs">
-          {actionLabel}
-        </Badge>
-      )}
+      <div className="self-end sm:self-auto shrink-0 pl-8 sm:pl-0">
+        {completed ? (
+          <Badge variant="outline" className="text-emerald-700 bg-emerald-50 border-emerald-200 text-xs">
+            {actionLabel}
+          </Badge>
+        ) : onAction ? (
+          <Button variant="outline" size="xs" onClick={onAction}>
+            {actionLabel}
+          </Button>
+        ) : isLink ? (
+          <Button variant="outline" size="xs" asChild>
+            <Link href={href}>{actionLabel}</Link>
+          </Button>
+        ) : (
+          <Badge variant="outline" className="text-emerald-700 bg-emerald-50 border-emerald-200 text-xs">
+            {actionLabel}
+          </Badge>
+        )}
+      </div>
     </div>
   );
 }

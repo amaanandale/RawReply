@@ -602,126 +602,133 @@ export async function GET(req) {
       return redirectWithClearedCookie(accountsRedirectUrl.toString());
     }
 
-    // Connect the primary Instagram Professional account
-    const primaryTarget = availableInstagramAccounts[0];
+    // Connect Instagram Professional accounts (all discovered accounts up to the 4-account limit)
+    const existingAccounts = !isPlatform ? await accountStore.listAccounts(organizationId) : [];
+    const savedAccounts = [];
 
-    // 1. If a Facebook Page is attached, subscribe the page webhooks
-    if (primaryTarget.pageId && primaryTarget.pageToken) {
+    for (const target of availableInstagramAccounts) {
+      if (!isPlatform) {
+        const isAlreadyConnected = existingAccounts.some(
+          (a) => a.instagramBusinessId === target.instagram.id || a.id === target.instagram.id
+        );
+        if (!isAlreadyConnected && existingAccounts.length + savedAccounts.length >= 4) {
+          console.warn("[MetaOAuthCallback] Workspace account limit (4) reached, skipping additional accounts");
+          break;
+        }
+      }
+
+      // 1. If a Facebook Page is attached, subscribe the page webhooks
+      if (target.pageId && target.pageToken) {
+        try {
+          await subscribePageToWebhooks({
+            pageId: target.pageId,
+            pageAccessToken: target.pageToken,
+          });
+        } catch (webhookErr) {
+          console.warn(
+            JSON.stringify({
+              level: "warn",
+              service: "MetaOAuthCallback",
+              action: "page_webhook_subscription_warning",
+              pageId: target.pageId,
+              error: webhookErr.message,
+            })
+          );
+        }
+      }
+
+      // 2. Subscribe direct Instagram Account webhooks (comments, messages)
+      const effectiveToken = target.pageToken || longLivedUserToken;
       try {
-        await subscribePageToWebhooks({
-          pageId: primaryTarget.pageId,
-          pageAccessToken: primaryTarget.pageToken,
+        await subscribeInstagramAccountToWebhooks({
+          instagramBusinessId: target.instagram.id,
+          accessToken: effectiveToken,
         });
-      } catch (webhookErr) {
+      } catch (igWebhookErr) {
         console.warn(
           JSON.stringify({
             level: "warn",
             service: "MetaOAuthCallback",
-            action: "page_webhook_subscription_warning",
-            pageId: primaryTarget.pageId,
-            error: webhookErr.message,
+            action: "ig_webhook_subscription_warning",
+            instagramId: target.instagram.id,
+            error: igWebhookErr.message,
           })
         );
       }
-    }
 
-    // 2. Subscribe direct Instagram Account webhooks (Unified Login requirement)
-    try {
-      await subscribeInstagramAccountToWebhooks({
-        instagramBusinessId: primaryTarget.instagram.id,
+      // Durably save the account in AccountStore with AES-256-GCM encrypted tokens
+      await accountStore.saveAccount({
+        organizationId,
+        platform: "instagram",
+        id: target.instagram.id,
+        instagramBusinessId: target.instagram.id,
+        username: target.instagram.username,
+        name: target.instagram.name,
+        profilePictureUrl: target.instagram.profilePictureUrl,
+        accountType: target.instagram.accountType || "BUSINESS",
+        pageId: target.pageId || target.instagram.id,
+        pageName: target.pageName || target.instagram.name || target.instagram.username,
         accessToken: longLivedUserToken,
+        pageToken: effectiveToken,
+        tokenExpiresAt,
       });
-    } catch (igWebhookErr) {
-      console.warn(
-        JSON.stringify({
-          level: "warn",
-          service: "MetaOAuthCallback",
-          action: "ig_webhook_subscription_warning",
-          instagramId: primaryTarget.instagram.id,
-          error: igWebhookErr.message,
-        })
-      );
-    }
 
-    // Enforce 4-account limit for customer workspaces before saving
-    if (!isPlatform) {
-      const existingAccounts = await accountStore.listAccounts(organizationId);
-      const isAlreadyConnected = existingAccounts.some(
-        (a) => a.instagramBusinessId === primaryTarget.instagram.id || a.id === primaryTarget.instagram.id
-      );
-      if (!isAlreadyConnected && existingAccounts.length >= 4) {
-        if (isPopupFlow) {
-          return popupResponse({
-            success: false,
-            error: "Maximum limit of 4 connected accounts reached. Please disconnect an existing account first.",
-          });
+      // Update webhook subscription status in database
+      await db.updateInstagramAccountWebhook(target.instagram.id, {
+        status: "subscribed",
+        error: null,
+      }).catch(() => {});
+
+      // Immediately fetch and cache recent Instagram media into database
+      try {
+        const mediaResult = await fetchInstagramMedia({
+          instagramAccountId: target.instagram.id,
+          accessToken: effectiveToken,
+          limit: 24,
+        });
+        if (mediaResult && mediaResult.data && mediaResult.data.length > 0) {
+          await db.saveInstagramMedia(mediaResult.data, organizationId, target.instagram.id);
         }
-        accountsRedirectUrl.searchParams.set("error", "account_limit_reached");
-        accountsRedirectUrl.searchParams.set(
-          "message",
-          "Maximum limit of 4 connected accounts reached. Please disconnect an existing account first."
-        );
-        return redirectWithClearedCookie(accountsRedirectUrl.toString());
-      }
-    }
-
-    // Durably save the account in AccountStore with AES-256-GCM encrypted tokens
-    await accountStore.saveAccount({
-      organizationId,
-      platform: "instagram",
-      id: primaryTarget.instagram.id,
-      instagramBusinessId: primaryTarget.instagram.id,
-      username: primaryTarget.instagram.username,
-      name: primaryTarget.instagram.name,
-      profilePictureUrl: primaryTarget.instagram.profilePictureUrl,
-      accountType: primaryTarget.instagram.accountType || "BUSINESS",
-      pageId: primaryTarget.pageId || primaryTarget.instagram.id,
-      pageName: primaryTarget.pageName || primaryTarget.instagram.name || primaryTarget.instagram.username,
-      accessToken: longLivedUserToken,
-      pageToken: primaryTarget.pageToken || longLivedUserToken,
-      tokenExpiresAt,
-    });
-
-    // Immediately fetch and cache recent Instagram media into database
-    try {
-      const effectiveMediaToken = primaryTarget.pageToken || longLivedUserToken;
-      const mediaResult = await fetchInstagramMedia({
-        instagramAccountId: primaryTarget.instagram.id,
-        accessToken: effectiveMediaToken,
-        limit: 24,
-      });
-      if (mediaResult && mediaResult.data && mediaResult.data.length > 0) {
-        await db.saveInstagramMedia(mediaResult.data, organizationId, primaryTarget.instagram.id);
-        console.log(
+      } catch (mediaSyncErr) {
+        console.warn(
           JSON.stringify({
-            level: "info",
+            level: "warn",
             service: "MetaOAuthCallback",
-            action: "initial_media_sync_completed",
-            organizationId,
-            instagramBusinessId: primaryTarget.instagram.id,
-            count: mediaResult.data.length,
+            action: "initial_media_sync_warning",
+            username: target.instagram.username,
+            error: mediaSyncErr.message,
           })
         );
       }
-    } catch (mediaSyncErr) {
-      console.warn(
-        JSON.stringify({
-          level: "warn",
-          service: "MetaOAuthCallback",
-          action: "initial_media_sync_warning",
-          error: mediaSyncErr.message,
-        })
-      );
+
+      savedAccounts.push(target);
     }
+
+    if (savedAccounts.length === 0) {
+      if (isPopupFlow) {
+        return popupResponse({
+          success: false,
+          error: "Maximum limit of 4 connected accounts reached. Please disconnect an existing account first.",
+        });
+      }
+      accountsRedirectUrl.searchParams.set("error", "account_limit_reached");
+      accountsRedirectUrl.searchParams.set(
+        "message",
+        "Maximum limit of 4 connected accounts reached. Please disconnect an existing account first."
+      );
+      return redirectWithClearedCookie(accountsRedirectUrl.toString());
+    }
+
+    const primaryTarget = savedAccounts[0];
 
     console.log(
       JSON.stringify({
         level: "info",
         service: "MetaOAuthCallback",
-        action: "account_connected_successfully",
+        action: "accounts_connected_successfully",
         organizationId,
-        instagramBusinessId: primaryTarget.instagram.id,
-        username: primaryTarget.instagram.username,
+        count: savedAccounts.length,
+        primaryUsername: primaryTarget.instagram.username,
       })
     );
 

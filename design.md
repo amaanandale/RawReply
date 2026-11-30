@@ -115,18 +115,26 @@ RawReply uses a refined neutral SaaS palette with a distinctive primary brand ac
   - **Continue with Instagram**: Primary emerald button (`bg-emerald-600 hover:bg-emerald-700 text-white`) triggering Meta Unified Login with Instagram onboarding (`/api/auth/meta/authorize?platform=instagram&popup=1` -> `https://www.facebook.com/dialog/oauth` with `config_id: process.env.META_CONFIG_ID || '3069610816721440'`, `prompt=login`, `override_default_response_type=true`, and no conflicting scope or Instagram App ID).
   - **Continue with Facebook**: Clean emerald-accent outline button triggering Facebook Page OAuth (`/api/auth/meta/authorize?platform=facebook&popup=1` -> `https://www.facebook.com/dialog/oauth` with redirect to `/api/auth/facebook/callback`).
   - Both open in a 600x740 popup (`rawreply_oauth_popup`, `width=600,height=740,scrollbars=yes,resizable=yes`). State is verified directly via an HMAC-SHA256 signed state token (bypassing SameSite cookie drops). On completion, the callback dispatches across BroadcastChannel (`rawreply_oauth`), localStorage (`rawreply_oauth_complete`), and window.opener.postMessage, while the parent dashboard tab immediately closes the popup via `popupRef.current?.close()` and re-fetches account and overview data. The popup never redirects to `/dashboard` inside itself.
-- **Webhook Verification**:
-  - "Verify Webhooks" button on each account card triggers `/api/accounts/subscribe-webhooks` to confirm Meta Graph API delivers `comments` and `messages` events.
+- **Webhook Synchronization**:
+  - "Sync Webhooks" button on each account card triggers `POST /api/accounts/[id]/sync-webhooks` to immediately subscribe or re-verify that account's comments and messages webhooks with Meta using its own decrypted tokens.
 - **Instagram Professional Setup Guide**:
   - Expandable banner with 3-step illustrated instructions on switching personal accounts to Creator/Business in the Instagram mobile app and linking to a Facebook Page.
 
 ### 4. Automations Workflow Manager (`/dashboard/automations`)
+- **Two Posts Per Row on Mobile**:
+  - Post selector grid renders 2 items per row on mobile devices (`grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3`) with aspect-ratio thumbnails, 2-line caption previews, and emerald selection borders.
+- **Guided 3-Section Automation Builder**:
+  - **Section 1 — Choose Trigger Condition**: Any Comment vs. Specific Keywords with quick-pick chips (`PRICE`, `DETAILS`, `LINK`, `SEND`, `INFO`, `LOCATION`, `BROCHURE`).
+  - **Section 2 — Public Comment Reply**: Editable input with one-tap preset reply chips (`"Sent you the details in DM! 📩"`, `"Check your DM! ✨"`, `"Just messaged you the link! 🙌"`, `"Shared all info in your inbox ✅"`).
+  - **Section 3 — Direct Message (DM) & Done**: Editable DM message textarea with quick DM starter presets, live chat bubble preview, and prominent "Save Automation" / "Done" button.
 - **Automation Cards Grid**:
   - Filter by Active, Paused, or All.
   - Card displays targeted post thumbnail, automation title, trigger keywords, public reply preview, DM preview, and execution count.
   - Toggle switch to pause or activate the automation instantly.
-  - "Edit Automation" opens a full drawer/modal to update keywords, reply text, and qualification questions.
+  - "Edit Automation" opens the guided 3-section modal to update trigger rules, reply text, and DM qualification messages.
   - **Test Trigger Pipeline Modal**: Diagnostic simulator (`/api/automations/test-simulate`) that lets users simulate an incoming Instagram comment and verifies keyword matching, public reply generation, and private DM payload formatting in real time without waiting for live Meta webhooks.
+- **Automation & Error Logs Section (`components/dashboard/automation-logs-section.jsx`)**:
+  - Embedded in both `/dashboard` and `/dashboard/activity` with Platform filter pills (All, Instagram, Facebook Page), Status filter pills (All, Errors Only, Delivered), and human-readable error badges (Messaging Window Closed, Token Expired, Missing Permission, Action Blocked) displaying exact Meta Graph API error messages.
 
 ### 5. Qualified Leads & Excel Integration (`/dashboard/leads`)
 - **Mobile Lead Cards**:

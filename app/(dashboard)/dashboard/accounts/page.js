@@ -1,11 +1,7 @@
 import { Suspense } from "react";
 import { cookies } from "next/headers";
 import { getCurrentSession } from "@/lib/auth/session";
-import { Plus, CheckCircle, ShieldAlert } from "lucide-react";
-import { Instagram, Facebook } from "@/components/shared/icons";
 import { PageHeader } from "@/components/shared/page-header";
-import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { accountStore } from "@/lib/storage/account-store";
 import { AccountsClient } from "@/components/dashboard/accounts-client";
@@ -55,77 +51,6 @@ export default function AccountsPage() {
       <Suspense fallback={<Skeleton className="h-64 w-full rounded-xl" />}>
         <AccountsDataWrapper />
       </Suspense>
-
-      {/* Technical Architecture & Requirements Guide */}
-      <div className="grid gap-6 md:grid-cols-2">
-        {/* Requirements */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Platform Connection Requirements</CardTitle>
-            <CardDescription>
-              Meta requires the following configurations to grant comment and DM webhook access:
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <RequirementItem
-              title="Instagram Professional Account"
-              description="Must be an Instagram Business or Creator account linked to a Facebook Page where you hold administrative access."
-            />
-            <RequirementItem
-              title="Facebook Business Page"
-              description="You must be an Admin or Task manager on the Facebook Page with pages_manage_posts and pages_messaging permissions."
-            />
-            <RequirementItem
-              title="Meta Graph API v21.0 Permissions"
-              description="RawReply requests official scopes: instagram_manage_comments, instagram_manage_messages, pages_manage_posts, and pages_messaging."
-            />
-          </CardContent>
-        </Card>
-
-        {/* Messaging Policy */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Meta Messaging Compliance</CardTitle>
-            <CardDescription>
-              RawReply operates strictly within Instagram and Facebook official API policies.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="rounded-md border border-border bg-muted/30 p-3.5 space-y-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
-                <ShieldAlert className="size-4 text-primary-accent" />
-                <span>The 7-Day & 24-Hour Windows</span>
-              </div>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                When a customer comments on an Instagram or Facebook post, RawReply can reply privately within 7 days. Once the user replies in DM, a 24-hour conversational window opens.
-              </p>
-            </div>
-
-            <div className="space-y-1.5 text-xs text-muted-foreground">
-              <p className="font-semibold text-foreground">Important Meta Rules:</p>
-              <ul className="list-disc list-inside space-y-1 pl-1">
-                <li>No spam or bulk unsolicited cold messages.</li>
-                <li>Single automated private reply per comment.</li>
-                <li>Strict idempotency: no repeated triggers on the same comment.</li>
-              </ul>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
-  );
-}
-
-function RequirementItem({ title, description }) {
-  return (
-    <div className="flex items-start gap-3 rounded-md border border-border/80 bg-muted/20 p-3">
-      <CheckCircle className="size-4 shrink-0 text-emerald-600 mt-0.5" />
-      <div>
-        <h4 className="text-xs font-semibold text-foreground">{title}</h4>
-        <p className="mt-0.5 text-[11px] text-muted-foreground leading-normal">
-          {description}
-        </p>
-      </div>
     </div>
   );
 }

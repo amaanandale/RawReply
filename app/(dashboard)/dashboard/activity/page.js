@@ -21,6 +21,7 @@ import { PageHeader } from "@/components/shared/page-header";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { AutomationLogsSection } from "@/components/dashboard/automation-logs-section";
 
 export default function CustomerActivityPage() {
   const [activities, setActivities] = React.useState([]);
@@ -131,6 +132,9 @@ export default function CustomerActivityPage() {
           <p className="text-[10px] text-muted-foreground mt-0.5">Verified logins logged</p>
         </Card>
       </div>
+
+      {/* Real-time Automation & Error Logs Section */}
+      <AutomationLogsSection />
 
       {/* Filter and Search Bar */}
       <div className="flex flex-col sm:flex-row gap-3">
