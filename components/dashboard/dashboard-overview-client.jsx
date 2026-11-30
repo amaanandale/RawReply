@@ -376,7 +376,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
       )}
 
       {/* 4 Core Real Metrics Bar */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
         <MetricCard
           title="Qualified Leads"
           value={String(stats.qualifiedLeads)}
@@ -419,8 +419,8 @@ export function DashboardOverviewClient({ initialOverviewData }) {
 
       {/* Account Status Card & Getting Started Section */}
       <div className="grid gap-6 lg:grid-cols-3">
-        {/* Getting Started Checklist */}
-        <Card className="lg:col-span-2 border-border bg-card shadow-xs">
+        {/* Getting Started Checklist - Hidden on mobile for streamlined experience */}
+        <Card className="hidden sm:block lg:col-span-2 border-border bg-card shadow-xs">
           <CardHeader>
             <div className="flex items-center justify-between">
               <div>
@@ -895,9 +895,6 @@ export function DashboardOverviewClient({ initialOverviewData }) {
                 <div className="flex-1 min-w-0">
                   <p className="text-xs text-foreground line-clamp-2 leading-relaxed">
                     {selectedPost.caption || "Instagram Post"}
-                  </p>
-                  <p className="text-[10px] text-muted-foreground font-mono mt-0.5">
-                    Post ID: {selectedPost.id}
                   </p>
                 </div>
               </div>
