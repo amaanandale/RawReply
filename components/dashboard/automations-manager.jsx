@@ -269,6 +269,42 @@ export function AutomationsManager() {
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId);
   const isFacebookAccount = selectedAccount?.platform === "facebook";
 
+  // Track auto-opened post from URL query param to prevent infinite reopen loops
+  const autoOpenedPostIdRef = React.useRef(null);
+
+  // Close Builder and clean up URL query params
+  const handleCloseBuilder = React.useCallback(() => {
+    setBuilderOpen(false);
+    setEditingAutomation(null);
+    setSelectedMediaForBuilder(null);
+    setFormError(null);
+    setFormSuccess(null);
+
+    // Clean up ?selectPost=... from URL so closing/back/forward doesn't re-trigger it
+    if (typeof window !== "undefined" && window.location.search) {
+      try {
+        const url = new URL(window.location.href);
+        if (url.searchParams.has("selectPost")) {
+          url.searchParams.delete("selectPost");
+          const newUrl = url.pathname + (url.searchParams.toString() ? `?${url.searchParams.toString()}` : "");
+          window.history.replaceState({}, "", newUrl);
+        }
+      } catch {
+        // ignore url parsing errors in edge cases
+      }
+    }
+  }, []);
+
+  // Close builder on Escape key
+  React.useEffect(() => {
+    if (!builderOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") handleCloseBuilder();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [builderOpen, handleCloseBuilder]);
+
   // Open Builder for a Media Item
   const handleOpenBuilderForMedia = React.useCallback((media) => {
     setSelectedMediaForBuilder(media);
@@ -294,18 +330,19 @@ export function AutomationsManager() {
     setBuilderOpen(true);
   }, [isFacebookAccount]);
 
-  // Auto-open builder if navigated with selectPost query param
+  // Auto-open builder if navigated with selectPost query param (only once per post ID)
   React.useEffect(() => {
-    if (selectPostParam && mediaItems.length > 0) {
+    if (selectPostParam && mediaItems.length > 0 && autoOpenedPostIdRef.current !== selectPostParam) {
       const targetMedia = mediaItems.find((m) => m.id === selectPostParam);
-      if (targetMedia && !builderOpen && !editingAutomation) {
+      if (targetMedia) {
+        autoOpenedPostIdRef.current = selectPostParam;
         const timer = setTimeout(() => {
           handleOpenBuilderForMedia(targetMedia);
         }, 0);
         return () => clearTimeout(timer);
       }
     }
-  }, [selectPostParam, mediaItems, builderOpen, editingAutomation, handleOpenBuilderForMedia]);
+  }, [selectPostParam, mediaItems, handleOpenBuilderForMedia]);
 
   // Open Builder for Editing an Existing Automation
   const handleOpenEditAutomation = (auto, mediaItem = null) => {
@@ -418,9 +455,9 @@ export function AutomationsManager() {
       // Refresh list
       await fetchAutomations();
       setTimeout(() => {
-        setBuilderOpen(false);
+        handleCloseBuilder();
         setActiveTab("automations");
-      }, 1000);
+      }, 700);
     } catch (err) {
       setFormError(err.message);
     } finally {
@@ -1146,10 +1183,15 @@ export function AutomationsManager() {
       {/* INTERACTIVE AUTOMATION BUILDER MODAL                       */}
       {/* ────────────────────────────────────────────────────────── */}
       {builderOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="relative w-full max-w-4xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden my-8 max-h-[92vh] flex flex-col">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between p-4 sm:p-5 border-b border-border bg-muted/20">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) handleCloseBuilder();
+          }}
+        >
+          <div className="relative w-full max-w-xl rounded-2xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            {/* Modal Header (Pinned, shrink-0) */}
+            <div className="shrink-0 flex items-center justify-between p-3.5 sm:p-4 border-b border-border bg-muted/20">
               <div>
                 <h2 className="text-base sm:text-lg font-bold text-foreground flex items-center gap-2">
                   <Zap className="hidden sm:inline-block size-4 text-primary-accent" />
@@ -1168,20 +1210,21 @@ export function AutomationsManager() {
                   </Badge>
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Step {wizardStep} of 2: {wizardStep === 1 ? "Trigger & Public Reply" : "Direct Message Lead Gate & Activate"}
+                  Step {wizardStep} of 2: {wizardStep === 1 ? "Trigger & Public Reply" : "Direct Message & Done"}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setBuilderOpen(false)}
+                onClick={handleCloseBuilder}
                 className="rounded-md p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                title="Close"
               >
-                <X className="size-5" />
+                <X className="size-4" />
               </button>
             </div>
 
-            {/* 2-Step Wizard Navigation Stepper Tabs */}
-            <div className="border-b border-border bg-muted/20 px-3 py-2 sm:px-6">
+            {/* 2-Step Stepper Tabs (Pinned, shrink-0) */}
+            <div className="shrink-0 border-b border-border bg-muted/10 px-3 py-2 sm:px-4">
               <div className="grid grid-cols-2 gap-2">
                 {/* Step 1 Pill */}
                 <button
@@ -1231,8 +1274,8 @@ export function AutomationsManager() {
               </div>
             </div>
 
-            {/* Modal Form Body */}
-            <form onSubmit={handlePublishAutomation} className="p-3.5 sm:p-5 overflow-y-auto space-y-4 sm:space-y-5 flex-1 text-xs">
+            {/* Modal Form Body (Scrollable flex-1) */}
+            <form id="automation-builder-form" onSubmit={handlePublishAutomation} className="p-3.5 sm:p-4 overflow-y-auto space-y-3 sm:space-y-3.5 flex-1 text-xs">
               {formError && (
                 <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-destructive flex items-center gap-2">
                   <AlertTriangle className="size-4 shrink-0" />
@@ -1251,10 +1294,10 @@ export function AutomationsManager() {
               {/* PAGE 1: TRIGGER & PUBLIC REPLY (STEP 1)                   */}
               {/* ────────────────────────────────────────────────────────── */}
               {wizardStep === 1 && (
-                <div className="space-y-3.5">
+                <div className="space-y-3">
                   {/* Selected Post Compact Banner (No Post ID) */}
                   <div className="p-2 sm:p-2.5 rounded-lg border border-border bg-muted/20 flex items-center gap-2.5">
-                    <div className="size-10 sm:size-11 rounded-md bg-black/80 overflow-hidden shrink-0 border border-border">
+                    <div className="size-10 rounded-md bg-black/80 overflow-hidden shrink-0 border border-border">
                       {selectedMediaForBuilder?.thumbnailUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
                         <img
@@ -1291,7 +1334,7 @@ export function AutomationsManager() {
                   </div>
 
                   {/* SECTION 1 — CHOOSE TRIGGER */}
-                  <div className="space-y-2 p-3 sm:p-3.5 rounded-xl border border-border bg-card shadow-2xs">
+                  <div className="space-y-2 p-3 rounded-xl border border-border bg-card shadow-2xs">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <span className="flex size-5 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-[10px]">
@@ -1307,7 +1350,7 @@ export function AutomationsManager() {
                     <div className="grid grid-cols-2 gap-2 pt-0.5">
                       <div
                         onClick={() => setFormTriggerType("any")}
-                        className={`p-2 sm:p-2.5 rounded-lg border cursor-pointer transition-all ${
+                        className={`p-2 rounded-lg border cursor-pointer transition-all ${
                           formTriggerType === "any"
                             ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 ring-1 ring-emerald-500"
                             : "border-border bg-card hover:border-emerald-500/40"
@@ -1329,7 +1372,7 @@ export function AutomationsManager() {
 
                       <div
                         onClick={() => setFormTriggerType("keyword")}
-                        className={`p-2 sm:p-2.5 rounded-lg border cursor-pointer transition-all ${
+                        className={`p-2 rounded-lg border cursor-pointer transition-all ${
                           formTriggerType === "keyword"
                             ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 ring-1 ring-emerald-500"
                             : "border-border bg-card hover:border-emerald-500/40"
@@ -1411,7 +1454,7 @@ export function AutomationsManager() {
                   </div>
 
                   {/* SECTION 2 — PUBLIC COMMENT REPLY */}
-                  <div className="space-y-2 p-3 sm:p-3.5 rounded-xl border border-border bg-card shadow-2xs">
+                  <div className="space-y-2 p-3 rounded-xl border border-border bg-card shadow-2xs">
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <span className="flex size-5 items-center justify-center rounded-full bg-emerald-600 text-white font-bold text-[10px]">
@@ -1455,7 +1498,7 @@ export function AutomationsManager() {
                             value={formPublicReplyText}
                             onChange={(e) => setFormPublicReplyText(e.target.value)}
                             placeholder="e.g. Sent you the details in DM! 📩"
-                            className="w-full rounded-md border border-input bg-card p-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent"
+                            className="w-full rounded-md border border-input bg-card p-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent resize-none"
                             maxLength={300}
                           />
                           <div className="flex items-center justify-between text-[10px] text-muted-foreground">
@@ -1470,22 +1513,6 @@ export function AutomationsManager() {
                       </p>
                     )}
                   </div>
-
-                  {/* Step 1 Action Footer */}
-                  <div className="flex items-center justify-between border-t border-border bg-muted/20 p-3 sm:p-4 -mx-3.5 sm:-mx-5 -mb-3.5 sm:-mb-5 mt-4 rounded-b-xl">
-                    <Button variant="ghost" size="sm" type="button" onClick={() => setBuilderOpen(false)}>
-                      Cancel
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      onClick={handleNextStep1}
-                      className="bg-primary-accent hover:bg-primary-accent/90 text-white min-h-[38px] px-5 font-semibold text-xs shadow-xs"
-                    >
-                      <span>Next: Direct Message</span>
-                      <ArrowRight className="size-3.5 ml-1.5" />
-                    </Button>
-                  </div>
                 </div>
               )}
 
@@ -1493,81 +1520,85 @@ export function AutomationsManager() {
               {/* PAGE 2: DIRECT MESSAGE (DM) & ACTIVATE (STEP 2)           */}
               {/* ────────────────────────────────────────────────────────── */}
               {wizardStep === 2 && (
-                <div className="space-y-4">
-                  <div className="space-y-3 p-3.5 sm:p-4 rounded-xl border border-border bg-card shadow-xs">
+                <div className="space-y-3">
+                  <div className="space-y-2.5 p-3 rounded-xl border border-border bg-card shadow-2xs">
                     <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2">
-                        <span className="flex size-6 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-xs">
+                      <div className="flex items-center gap-1.5">
+                        <span className="flex size-5 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-[10px]">
                           3
                         </span>
-                        <h3 className="font-bold text-sm text-foreground flex items-center gap-2">
-                          <Send className="size-4 text-primary-accent" />
-                          Section 3 — Direct Message (DM) & Done
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-1.5">
+                          <Send className="size-3.5 text-primary-accent" />
+                          Direct Message (DM) & Done
                         </h3>
                       </div>
-                      <label className="flex items-center gap-2 cursor-pointer font-medium text-xs">
+                      <label className="flex items-center gap-1.5 cursor-pointer font-medium text-xs">
                         <input
                           type="checkbox"
                           checked={formDmEnabled}
                           onChange={(e) => setFormDmEnabled(e.target.checked)}
-                          className="rounded"
+                          className="rounded size-3.5 text-primary-accent focus:ring-primary-accent"
                         />
                         <span>{formDmEnabled ? "Enabled" : "Disabled"}</span>
                       </label>
                     </div>
-                    <p className="text-[11px] text-muted-foreground">
-                      Delivered straight to the user&apos;s private inbox via Meta Private Replies API to qualify them with their phone number.
-                    </p>
 
                     {formDmEnabled ? (
-                      <div className="space-y-3 pt-1">
-                        {/* Quick DM Starter Presets */}
-                        <div className="space-y-1">
+                      <div className="space-y-2.5 pt-0.5">
+                        {/* Only 1 Starter Preset (single page simplicity) */}
+                        <div className="flex items-center justify-between text-[11px]">
                           <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
-                            Quick DM Starter Presets:
+                            Recommended Lead Gate Preset:
                           </span>
-                          <div className="space-y-1.5">
-                            {DM_STARTER_PRESETS.map((preset, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                onClick={() => handleSetDmPreset(preset)}
-                                className="w-full text-left rounded-lg p-2 text-[11px] transition-colors border border-border bg-muted/20 text-foreground hover:bg-primary-accent/5 hover:border-primary-accent/40"
-                              >
-                                <span className="font-bold text-primary-accent mr-1">Preset {idx + 1}:</span>
-                                {preset}
-                              </button>
-                            ))}
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => handleSetDmPreset(DM_STARTER_PRESETS[0])}
+                            className="text-[10px] text-primary-accent hover:underline font-semibold inline-flex items-center gap-1"
+                          >
+                            <Sparkles className="size-3" />
+                            Apply Preset
+                          </button>
                         </div>
 
+                        <div
+                          onClick={() => handleSetDmPreset(DM_STARTER_PRESETS[0])}
+                          className="p-2 rounded-lg border border-primary-accent/30 bg-primary-accent/5 hover:bg-primary-accent/10 transition-colors cursor-pointer text-[11px] flex items-center justify-between gap-2"
+                        >
+                          <p className="text-foreground line-clamp-1 italic text-[11px]">
+                            &ldquo;{DM_STARTER_PRESETS[0]}&rdquo;
+                          </p>
+                          <span className="shrink-0 text-[10px] font-bold text-primary-accent px-1.5 py-0.5 rounded bg-primary-accent/10">
+                            Apply
+                          </span>
+                        </div>
+
+                        {/* DM Textarea */}
                         <div className="space-y-1">
                           <textarea
-                            rows={3}
+                            rows={2}
                             value={formDmText}
                             onChange={(e) => setFormDmText(e.target.value)}
-                            placeholder="e.g. Hi! Thanks for reaching out. Please reply with your phone number so our team can send you the full details."
-                            className="w-full rounded-md border border-input bg-card p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent"
+                            placeholder="e.g. Hi! Thanks for reaching out. Please reply with your phone number..."
+                            className="w-full rounded-md border border-input bg-card p-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent resize-none"
                             maxLength={1000}
                           />
                           <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                            <span>Private DM Preview (Requires customer mobile number):</span>
+                            <span>Private DM to Commenter</span>
                             <span>{formDmText.length}/1000</span>
                           </div>
                         </div>
 
-                        {/* DM Chat Mockup Preview */}
-                        <div className="p-3 rounded-lg bg-muted/30 border border-border space-y-2 max-w-sm">
-                          <div className="flex items-center gap-2 text-[10px] text-muted-foreground border-b border-border/50 pb-1.5">
-                            {isFacebookAccount ? (
-                              <Facebook className="size-3 text-[#1877F2]" />
-                            ) : (
-                              <Instagram className="size-3 text-primary-accent" />
-                            )}
-                            <span>Private Reply to Commenter</span>
+                        {/* Compact Chat Preview Bubble */}
+                        <div className="p-2.5 rounded-lg bg-muted/30 border border-border space-y-1">
+                          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                            <span className="flex items-center gap-1 font-medium">
+                              {isFacebookAccount ? <Facebook className="size-3 text-[#1877F2]" /> : <Instagram className="size-3 text-primary-accent" />}
+                              DM Preview
+                            </span>
+                            <span className="text-[9px]">Requires phone # to qualify</span>
                           </div>
                           <div
-                            className={`rounded-2xl rounded-tl-xs p-3 text-[11px] leading-relaxed shadow-xs text-white ${
+                            className={`rounded-xl rounded-tl-xs p-2 text-[11px] leading-relaxed shadow-2xs text-white max-w-sm ${
                               isFacebookAccount ? "bg-[#1877F2]" : "bg-primary-accent"
                             }`}
                           >
@@ -1576,84 +1607,72 @@ export function AutomationsManager() {
                         </div>
                       </div>
                     ) : (
-                      <div className="rounded-lg border border-dashed border-border bg-muted/20 p-4 text-center text-xs text-muted-foreground">
-                        Private DMs are disabled. When users comment, RawReply will only deliver the public comment reply.
+                      <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3 text-center text-xs text-muted-foreground">
+                        Private DMs disabled. Only public comment replies will be sent.
                       </div>
                     )}
-                  </div>
-
-                  {/* Automation Flow Diagram Summary - Hidden on mobile per design */}
-                  <div className="hidden sm:flex p-3.5 rounded-lg border border-border bg-muted/20 flex-wrap items-center justify-between gap-2 text-center text-[11px]">
-                    <div className="p-2 bg-card rounded border border-border font-semibold">
-                      {selectedAccount?.pageName || `@${selectedAccount?.username}` || "Account"}
-                    </div>
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
-                    <div className="p-2 bg-card rounded border border-border font-semibold">
-                      Selected Post
-                    </div>
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
-                    <div className="p-2 bg-card rounded border border-border font-semibold">
-                      {formTriggerType === "any" ? "Any Comment" : `Keywords (${formKeywords || "*"})`}
-                    </div>
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
-                    <div
-                      className={`p-2 rounded border font-semibold ${
-                        formPublicReplyEnabled
-                          ? "bg-emerald-50 text-emerald-800 border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-300"
-                          : "bg-muted text-muted-foreground opacity-60"
-                      }`}
-                    >
-                      Public Reply
-                    </div>
-                    <ChevronRight className="size-3.5 text-muted-foreground" />
-                    <div
-                      className={`p-2 rounded border font-semibold ${
-                        formDmEnabled
-                          ? isFacebookAccount
-                            ? "bg-blue-50 text-[#1877F2] border-blue-300"
-                            : "bg-primary-accent/10 text-primary-accent border-primary-accent/30"
-                          : "bg-muted text-muted-foreground opacity-60"
-                      }`}
-                    >
-                      Private DM Lead Gate
-                    </div>
-                  </div>
-
-                  {/* Step 2 Action Footer */}
-                  <div className="flex items-center justify-between border-t border-border bg-muted/20 p-3 sm:p-4 -mx-3.5 sm:-mx-5 -mb-3.5 sm:-mb-5 mt-4 rounded-b-xl">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      type="button"
-                      onClick={() => setWizardStep(1)}
-                      className="text-xs min-h-[38px] px-4 font-semibold"
-                    >
-                      <ChevronLeft className="size-3.5 mr-1" />
-                      <span>Back to Trigger & Reply</span>
-                    </Button>
-
-                    <Button
-                      type="submit"
-                      size="sm"
-                      disabled={submitting}
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white min-h-[38px] px-6 font-bold shadow-xs text-xs"
-                    >
-                      {submitting ? (
-                        <>
-                          <Loader2 className="size-3.5 animate-spin mr-1.5" />
-                          <span>Saving Automation...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Check className="size-4 mr-1.5" />
-                          <span>{editingAutomation ? "Save Changes" : "Save Automation & Activate"}</span>
-                        </>
-                      )}
-                    </Button>
                   </div>
                 </div>
               )}
             </form>
+
+            {/* Pinned Action Footer — Always visible on screen, never scrolls out of view */}
+            <div className="shrink-0 border-t border-border bg-muted/30 px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between gap-2.5">
+              {wizardStep === 1 ? (
+                <>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    type="button"
+                    onClick={handleCloseBuilder}
+                    className="h-9 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleNextStep1}
+                    className="bg-primary-accent hover:bg-primary-accent/90 text-white h-9 px-4 font-semibold text-xs shadow-xs"
+                  >
+                    <span>Next: Direct Message</span>
+                    <ArrowRight className="size-3.5 ml-1" />
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    type="button"
+                    onClick={() => setWizardStep(1)}
+                    className="h-9 px-3.5 text-xs font-semibold"
+                  >
+                    <ChevronLeft className="size-3.5 mr-1" />
+                    <span>Back</span>
+                  </Button>
+                  <Button
+                    type="submit"
+                    form="automation-builder-form"
+                    size="sm"
+                    disabled={submitting}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-5 font-bold shadow-xs text-xs"
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                        <span>Saving...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check className="size-4 mr-1.5" />
+                        <span>{editingAutomation ? "Save Changes" : "Save Automation & Activate"}</span>
+                      </>
+                    )}
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}
