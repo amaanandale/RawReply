@@ -193,6 +193,16 @@ The automation builder (`components/dashboard/automations-manager.jsx`) guides t
 - **ESLint Cleanliness**: Ensure zero ESLint errors before completing tasks (`npm run lint`).
 - **Production Build Cleanliness**: Code must cleanly compile via `npm run build`.
 
+### Mandatory Hardening Rules for Future Sessions
+1. **Session-Only `organization_id` Scoping**: Every customer API route must resolve `organizationId` exclusively from `getCurrentSession(req)` — never trust client-supplied organization IDs or fall back to `"default_org"`.
+2. **`/api/admin/*` RBAC**: Every Super Admin route must call `requireSuperAdmin(req)` before executing any query or mutation.
+3. **Centralized Meta Client & Host Routing**: Route all Meta Graph calls through `lib/meta/client.js` (`metaFetch`), preserving `IG*` -> `graph.instagram.com/v21.0` vs. `EAA*` -> `graph.facebook.com/v21.0` prefix routing and `AbortSignal.timeout(4500)`.
+4. **Coherent Cache Invalidation**: Every mutation on `/api/automations/**` or `/api/accounts/**` (and `accountStore.saveAccount`/`disconnectAccount`) must call `invalidateAutomationCache(organizationId, accountId)`.
+5. **Idempotency & Self-Echo Guard**: Reject self-comments (`commenterId` matching own account/page) and message echoes (`is_echo === true` / `senderId === recipientId`); deduplicate with 5-minute TTL RAM keys plus database uniqueness.
+6. **Additive-Only Migrations**: Create sequential `.sql` migrations using `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` with safe defaults — never drop columns or break older rows.
+7. **Portal Modal Blocking**: Mount overlay modals via `createPortal(..., document.body)` at `z-[100]`, apply `inert` on the underlying dashboard container, and lock `document.body.style.overflow = "hidden"` while open.
+8. **Verification Gate**: Always run both `npm run lint` and `npm run build` with zero errors before completing any change.
+
 ---
 
 ## Project Structure

@@ -396,9 +396,10 @@ Callback: /api/auth/meta/callback                    Callback: /api/auth/faceboo
                  4. Re-hydrates UI in-place (keeps user on dashboard tab)
 ```
 
-### 2. Loading & Skeleton Patterns
+### 2. Loading, Portal Modal & Skeleton Patterns
 - Metric cards, media grids, and account lists display shimmering skeleton placeholders (`components/ui/skeleton.jsx`) during data fetching.
 - Refresh buttons animate with `animate-spin` on the `RefreshCw` icon.
+- **Portal Modal Blocking**: Interactive modals (such as Automation Builder & Quick Trigger) render via `createPortal(..., document.body)` in a full-viewport `fixed inset-0 z-[100]` backdrop, mark background containers `inert`, and lock `document.body.style.overflow = 'hidden'` so background clicks and scroll never leak through.
 
 ### 3. Error Feedback, Burst Protection & Recovery
 - **Normalized Meta Graph API Fault Tolerance (`lib/meta/client.js`)**: All outbound Graph requests enforce `AbortSignal.timeout(4500)` and route automatically by token prefix (`IG*` -> `graph.instagram.com/v21.0`, `EAA*` -> `graph.facebook.com/v21.0`). Meta codes `190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, and `1772111` normalize into structured badges with actionable dashboard remediation hints in `automation_logs`.

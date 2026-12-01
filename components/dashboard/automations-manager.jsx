@@ -1701,7 +1701,7 @@ export function AutomationsManager() {
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <ShieldCheck className="size-3.5 text-emerald-600 shrink-0" />
                               <span className="text-[11px] font-bold text-foreground">
-                                Safe Inbox Mode (Recommended)
+                                Safe Inbox Mode (Keep DMs out of Hidden/Spam)
                               </span>
                             </div>
                             <p className="text-[10px] text-muted-foreground leading-snug">

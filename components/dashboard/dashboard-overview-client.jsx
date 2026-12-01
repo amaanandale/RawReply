@@ -27,6 +27,7 @@ import {
   SlidersHorizontal,
   ChevronRight,
   Send,
+  ShieldCheck,
 } from "lucide-react";
 import { Instagram, Facebook } from "@/components/shared/icons";
 import { MetricCard } from "@/components/shared/metric-card";
@@ -71,6 +72,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
   const [keywords, setKeywords] = React.useState("");
   const [publicReply, setPublicReply] = React.useState("Hello {name}, sent you the details in DM! 📩");
   const [dmMessage, setDmMessage] = React.useState("Hi! Thanks for reaching out. Please reply with your phone number to receive the full details.");
+  const [safeInboxMode, setSafeInboxMode] = React.useState(true);
   const [savingAuto, setSavingAuto] = React.useState(false);
   const [autoSaveError, setAutoSaveError] = React.useState(null);
   const [autoSaveSuccess, setAutoSaveSuccess] = React.useState(null);
@@ -282,6 +284,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
     setAutoName(`Trigger for ${item.mediaType === "VIDEO" ? "Reel" : "Post"}`);
     setTriggerType("any");
     setKeywords("");
+    setSafeInboxMode(true);
     setAutoSaveError(null);
     setAutoSaveSuccess(null);
     setQuickBuilderOpen(true);
@@ -315,6 +318,8 @@ export function DashboardOverviewClient({ initialOverviewData }) {
         publicReplyText: publicReply,
         dmEnabled: Boolean(dmMessage),
         dmMessageText: dmMessage,
+        safeInboxMode,
+        antiSpamProtection: safeInboxMode,
       };
 
       const res = await fetch("/api/automations", {
@@ -1043,6 +1048,27 @@ export function DashboardOverviewClient({ initialOverviewData }) {
                   When the commenter replies with a valid phone number, they qualify as a lead automatically.
                 </p>
               </div>
+
+              {/* Safe Inbox Mode Toggle */}
+              <label className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-950/20 p-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={safeInboxMode}
+                  onChange={(e) => setSafeInboxMode(e.target.checked)}
+                  className="mt-0.5 rounded size-3.5 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                />
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <ShieldCheck className="size-3.5 text-emerald-600 shrink-0" />
+                    <span className="text-[11px] font-bold text-foreground">
+                      Safe Inbox Mode (Keep DMs out of Hidden/Spam)
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-muted-foreground leading-snug">
+                    Sends a clean greeting + Quick Reply button first when your DM includes a link, then delivers the URL into Primary Inbox after tap or reply.
+                  </p>
+                </div>
+              </label>
 
               {/* Error or Success notification */}
               {autoSaveError && (
