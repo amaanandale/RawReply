@@ -7,7 +7,7 @@ import { checkAndMarkHotDedup } from "@/lib/meta/runtime-cache";
 
 // Co-locate with Neon PostgreSQL region (us-east-2 -> cle1) to eliminate cross-region DB hops
 export const preferredRegion = "cle1";
-export const maxDuration = 10;
+export const maxDuration = 30;
 
 /**
  * GET /api/webhooks/meta

@@ -127,22 +127,22 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
                ├─► Hourly Private-Reply Burst Counter >= 700/hr?
                │   └─► YES: Enqueue into `webhook_queue` (`status = 'pending'`) & return 200 OK
                ▼
-   [Concurrent Dispatch + Safe Inbox 2-Step Flow] (`Promise.allSettled`)
-   1. Public Comment Reply:
-      metaFetch(`/${commentId}/replies`) -> prefix-routed IG* / EAA* host (4.5s timeout)
-   2. Private DM:
-      - If Safe Inbox Mode (`safe_inbox_mode ?? anti_spam_protection ?? true`) & DM contains URL:
-        Step 1: Send rotated conversational opener + Quick Reply (`RAWREPLY_SEND_LINK:<id>`)
-                (automatically falls back to plain-text "Reply 'YES'" opener if rejected)
-        Step 2: On Quick Reply tap OR affirmative reply ("yes"/"send"/"link"), deliver full
-                DM + `web_url` link button into Primary Inbox
-      - If no URL (or Safe Inbox Mode off): send direct Private Reply (`recipient: { comment_id }`)
-      - On Meta rate limit (4, 17, 32, 613, 80002): spill cleanly into `webhook_queue`
+   [Hot-Path Private DM + Safe Inbox 2-Step Flow]
+   Private DM fires immediately on hot path (`keepalive: true`, 4.5s timeout):
+   - If Safe Inbox Mode (`safe_inbox_mode ?? anti_spam_protection ?? true`) & DM contains URL:
+     Step 1: Send rotated conversational opener + Quick Reply (`RAWREPLY_SEND_LINK:<id>`)
+             (automatically falls back to plain-text "Reply 'YES'" opener if rejected)
+     Step 2: On Quick Reply tap OR affirmative reply ("yes"/"send"/"link"), deliver full
+             DM + `web_url` link button into Primary Inbox
+   - If no URL (or Safe Inbox Mode off): send direct Private Reply (`recipient: { comment_id }`)
+   - On Meta rate limit (4, 17, 32, 613, 80002): spill cleanly into `webhook_queue`
                │
                ▼
-   [Post-Response Isolated Logging] (`after()` / `try-catch`)
-   0ms hot-path overhead: persists `webhook_events`, `comments`, `automation_executions`,
-   `automation_logs` (with granular timing & error codes), `system_errors`, and `captured_leads`.
+   [Post-Response Background `after()` (`Public Reply` + Isolated Logging)]
+   `200 EVENT_RECEIVED` returns right after Private DM completes (~1.5–2.7s Server Total);
+   `after()` runs `POST /{commentId}/replies` then persists `webhook_events`, `comments`,
+   `automation_executions`, `automation_logs` (recording both `private_dm_ms` &
+   `public_reply_ms`), `system_errors`, and `captured_leads`.
 
 [Fair Bulkhead Queue Drain] (`GET /api/cron/drain-queue` via `* * * * *` cron)
 Claims up to 11 items per `instagram_account_id` per minute (`FOR UPDATE SKIP LOCKED`),
