@@ -1,10 +1,21 @@
 # RAWREPLY — DESIGN SPECIFICATION & ARCHITECTURE
-Version: 2.0
-Status: Permanent design specification and UI architecture reference
+Version: 2.1
+Status: Permanent design specification, system architecture, and UI reference
 
 ---
 
-## 1. PRODUCT DESIGN PHILOSOPHY
+## 1. SYSTEM & INFRASTRUCTURE ARCHITECTURE
+
+- **Frontend & Backend Runtime**: Next.js 16.4.5 (App Router, JavaScript-only `.js`/`.jsx`), deployed on Vercel Serverless Functions.
+- **Region Co-Location & Keep-Warm**: Webhook and drain handlers ([`app/api/webhooks/meta/route.js`](app/api/webhooks/meta/route.js), [`app/api/webhooks/instagram/route.js`](app/api/webhooks/instagram/route.js), [`app/api/cron/drain-queue/route.js`](app/api/cron/drain-queue/route.js)) export `preferredRegion = "cle1"` to co-locate with Neon PostgreSQL (`us-east-2.aws.neon.tech`). `vercel.json` runs a 2-minute keep-warm ping (`*/2 * * * *` -> `GET /api/webhooks/meta?ping=1`, returning `200 OK` without touching the DB) and a 1-minute queue drainer (`* * * * *` -> `GET /api/cron/drain-queue`).
+- **Database Drivers**:
+  - Control-plane & cron workers: `pg.Pool` (`lib/db/client.js`) with additive migrations (`001`–`014`) run via `scripts/migrate.js`.
+  - Webhook hot path: `@neondatabase/serverless` HTTP driver (`neon(process.env.DATABASE_URL)`) executing a single SQL `JOIN` (`instagram_accounts` + active `automations`) on cache miss.
+- **Centralized Meta Graph Client (`lib/meta/client.js`)**: Meta Graph API v21.0 with automatic token-prefix host routing (`IG*` -> `https://graph.instagram.com/v21.0`, `EAA*` -> `https://graph.facebook.com/v21.0`), `AbortSignal.timeout(4500)` on every outbound `fetch`, and normalized error codes (`190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, `1772111`).
+
+---
+
+## 2. PRODUCT DESIGN PHILOSOPHY
 
 RawReply is an enterprise-grade SaaS platform for Instagram comment automation, private direct message qualification, and verified lead collection.
 
@@ -25,7 +36,7 @@ Mobile is the primary user experience. Business owners frequently manage account
 
 ---
 
-## 2. COLOR SYSTEM & DESIGN TOKENS
+## 3. COLOR SYSTEM & DESIGN TOKENS
 
 RawReply uses a refined neutral SaaS palette with a distinctive primary brand accent:
 
@@ -64,7 +75,7 @@ RawReply uses a refined neutral SaaS palette with a distinctive primary brand ac
 
 ---
 
-## 3. TYPOGRAPHY & SPACING
+## 4. TYPOGRAPHY & SPACING
 
 - **Font Family**: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif.
 - **Base Font Size**: 14px on mobile, 14px–16px on desktop.
@@ -78,7 +89,7 @@ RawReply uses a refined neutral SaaS palette with a distinctive primary brand ac
 
 ---
 
-## 4. USER JOURNEYS & APPLICATION VIEWS
+## 5. USER JOURNEYS & APPLICATION VIEWS
 
 ### 1. Authentication & Onboarding
 - **Sign In (`/login`) & Sign Up (`/signup`)**:
@@ -123,10 +134,10 @@ RawReply uses a refined neutral SaaS palette with a distinctive primary brand ac
 ### 4. Automations Workflow Manager (`/dashboard/automations`)
 - **Two Posts Per Row on Mobile**:
   - Post selector grid renders 2 items per row on mobile devices (`grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3`) with aspect-ratio thumbnails, 2-line caption previews, and emerald selection borders.
-- **Guided 3-Section Automation Builder**:
+- **Guided 3-Section Automation Builder (`automations-manager.jsx` & `dashboard-overview-client.jsx`)**:
   - **Section 1 — Choose Trigger Condition**: Any Comment vs. Specific Keywords with quick-pick chips (`PRICE`, `DETAILS`, `LINK`, `SEND`, `INFO`, `LOCATION`, `BROCHURE`).
-  - **Section 2 — Public Comment Reply**: Editable input with one-tap preset reply chips (`"Sent you the details in DM! 📩"`, `"Check your DM! ✨"`, `"Just messaged you the link! 🙌"`, `"Shared all info in your inbox ✅"`).
-  - **Section 3 — Direct Message (DM) & Done**: Editable DM message textarea with quick DM starter presets, live chat bubble preview, and prominent "Save Automation" / "Done" button.
+  - **Section 2 — Public Comment Reply**: Editable input with personalized greeting chips (`"Hello {name}, sent you the details in DM! 📩"`, `"Hello {name}! Just messaged you the link ✨"`, `"Hello {name}, check your inbox for all info 🙌"`, `"Hello {name}! Shared everything in your DM ✅"`) and `+ {name}` insertion tag.
+  - **Section 3 — Direct Message (DM) & Done**: Compact mobile-first DM textarea (with `+ {name}` helper and no cluttering preview card), **Safe Inbox Mode (Keep DMs out of Hidden/Spam)** toggle (default ON), and thumb-friendly **Save Automation** CTA.
 - **Automation Cards Grid**:
   - Filter by Active, Paused, or All.
   - Card displays targeted post thumbnail, automation title, trigger keywords, public reply preview, DM preview, and execution count.
@@ -157,9 +168,9 @@ RawReply uses a refined neutral SaaS palette with a distinctive primary brand ac
 
 ---
 
-## 5. DATABASE SCHEMA (NEON POSTGRESQL)
+## 6. DATABASE SCHEMA (NEON POSTGRESQL)
 
-The application runs on Neon PostgreSQL (`DATABASE_URL`) with full relational constraints, indexed foreign keys, and multi-tenant organization isolation.
+The application runs on Neon PostgreSQL (`DATABASE_URL`) with sequential additive-only migrations (`001`–`014`), multi-tenant `VARCHAR(64)` `organization_id` isolation, and composite indexes (`idx_automation_logs_*`, `idx_webhook_queue_pending (status, next_attempt_at, instagram_account_id)`). Note: execution & latency telemetry is persisted in `automation_logs` and exposed alongside login/error events via `/api/automations/logs` and `/api/activity`.
 
 ```mermaid
 erDiagram
@@ -355,7 +366,7 @@ erDiagram
 
 ---
 
-## 6. UI STATES & INTERACTION PATTERNS
+## 7. UI STATES & INTERACTION PATTERNS
 
 ### 1. Popup OAuth Flow Lifecycle
 ```
@@ -401,15 +412,24 @@ Callback: /api/auth/meta/callback                    Callback: /api/auth/faceboo
 - Refresh buttons animate with `animate-spin` on the `RefreshCw` icon.
 - **Portal Modal Blocking**: Interactive modals (such as Automation Builder & Quick Trigger) render via `createPortal(..., document.body)` in a full-viewport `fixed inset-0 z-[100]` backdrop, mark background containers `inert`, and lock `document.body.style.overflow = 'hidden'` so background clicks and scroll never leak through.
 
-### 3. Error Feedback, Burst Protection & Recovery
-- **Normalized Meta Graph API Fault Tolerance (`lib/meta/client.js`)**: All outbound Graph requests enforce `AbortSignal.timeout(4500)` and route automatically by token prefix (`IG*` -> `graph.instagram.com/v21.0`, `EAA*` -> `graph.facebook.com/v21.0`). Meta codes `190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, and `1772111` normalize into structured badges with actionable dashboard remediation hints in `automation_logs`.
-- **Hybrid Fast-Path & Fair Bulkhead Spillover**: Accounts under 700 private replies/hr execute in ~1s via 0ms in-memory caching + single Neon HTTP `JOIN` + `after()` deferred logging; viral spikes (>=700/hr or Meta throttling) spill cleanly into `webhook_queue` and drain at up to 11 items/account/min via `/api/cron/drain-queue` (`FOR UPDATE SKIP LOCKED`), honoring Meta's 7-day private reply cutoff (`6d 23h` expiration).
-- **2-Step Safe Inbox DM Protection**: When `safe_inbox_mode` / `anti_spam_protection` is enabled and a DM includes an external link, commenters receive a rotated greeting with a Quick Reply button (or `"Reply 'YES'"` text fallback) first, delivering the link into Primary Inbox only after interaction.
-- **Graceful Fallbacks**: If an account's token expires, the UI flags the account with a warning badge and provides a one-click "Reconnect" button that opens the popup.
+### 3. Webhook Hot Path, Spillover Queue & 2-Step Safe Inbox Flow
+- **Sub-1.5s Hot Path (`app/api/webhooks/meta/route.js` -> `lib/meta/automation-runner.js`)**:
+  1. Constant-time `crypto.timingSafeEqual` HMAC-SHA256 verification (`X-Hub-Signature-256`).
+  2. Self-echo & self-comment filtering (`is_echo === true`, `senderId === recipientId`, or `commenterId` matching own account/page) + 5-minute in-memory deduplication (`comment_id` / `message.mid`).
+  3. 0ms `Map` hot cache (`lib/meta/runtime-cache.js`, 5m TTL, invalidated coherently on `/api/automations/**` and `/api/accounts/**` mutations), falling back to 1 Neon HTTP `JOIN` (`neon()`). Zero extra `GET` user profile calls—commenter display names are extracted directly from `value.from.name` / `value.from.username` and interpolated into `{name}` / `{username}`.
+  4. Concurrent dispatch via `Promise.allSettled([runPublicReply(), runPrivateDm()])` with `AbortSignal.timeout(4500)` per Graph call.
+  5. Post-response `after()` / `try-catch` persistence of `webhook_events`, `comments`, `automation_executions`, `automation_logs` (with `meta_delivery_lag_ms`, `db_lookup_ms`, `public_reply_ms`, `private_dm_ms`, `total_processing_ms`, `step_failed`, `error_code`), and `captured_leads`.
+- **Hybrid Fast-Path + Spillover Queue (`app/api/cron/drain-queue/route.js`)**:
+  - Tracks a rolling 60-minute per-account private-reply count (`700/hr` threshold). Under `700/hr`, executes in ~1s (spilling into `webhook_queue` on rate-limit codes `4`, `17`, `32`, `613`, `80002`); at or above `700/hr`, enqueues (`status = 'pending'`, `ON CONFLICT (comment_id) DO NOTHING`) and returns `200 OK` immediately.
+  - Scheduled `* * * * *` in `vercel.json` (`CRON_SECRET`-authenticated): expires items older than `6 days 23 hours` (`'expired'`), claims up to **11 items per `instagram_account_id` per minute** using `FOR UPDATE OF q SKIP LOCKED`, and retries transient failures up to 3 attempts with exponential backoff.
+- **2-Step "Safe Inbox" DM Flow & Portal Modal Blocking**:
+  - When `safe_inbox_mode ?? anti_spam_protection ?? true` is enabled and a DM contains an external URL, RawReply strips the link from the initial `recipient: { comment_id }` Private Reply, sends a rotated `"Hey {name}! 👋 ..."` greeting + Quick Reply (`RAWREPLY_SEND_LINK:<automation_id>`)—or falls back automatically to plain-text `"Reply 'YES'"`—and delivers the full DM + `web_url` link button into the Primary Inbox when the user taps the button or replies `"yes"` / `"send"` / `"link"`.
+  - All builder modals mount via `createPortal(..., document.body)` at `z-[100]` with `inert` on the underlying dashboard container and locked `document.body.style.overflow`.
+- **Normalized Meta Graph API Fault Tolerance (`lib/meta/client.js`)**: Meta codes `190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, and `1772111` normalize into structured badges with actionable remediation hints in `automation_logs` and a one-click OAuth "Reconnect" button for expired tokens.
 
 ---
 
-## 7. DESIGN GOVERNANCE
+## 8. DESIGN GOVERNANCE
 
 - **Single Source of Truth**: This document and `AGENTS.md` are the permanent specifications for RawReply design and engineering.
 - **Component Reuse**: Standardize all interactions around `components/ui/` primitives based on shadcn/ui.

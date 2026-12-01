@@ -35,7 +35,7 @@
   - Refreshing tokens issues a new access token and automatically rotates the refresh token.
   - If an expired or already-rotated refresh token is reused, all sessions for that user family are immediately revoked.
 - **Route Protection**:
-  - Next.js Edge Middleware (`middleware.js`) protects `/dashboard(.*)` and `/admin(.*)`.
+  - Next.js 16 Edge Proxy (`proxy.js`) protects `/dashboard(.*)` and `/admin(.*)`.
   - Server-side session verification via `getCurrentSession(req)` enforces valid user identity and active organization context on every API request.
 
 ### Multi-Tenancy & Workspace Isolation
@@ -157,10 +157,10 @@ expires items > 6d 23h old (`'expired'`), and retries transient errors up to 3 a
 ---
 
 ## 3-Section Guided Automation Workflow
-The automation builder (`components/dashboard/automations-manager.jsx`) guides the user through three simple steps:
+The automation builder (`components/dashboard/automations-manager.jsx`) and dashboard quick trigger (`components/dashboard/dashboard-overview-client.jsx`) guide users through three mobile-first steps:
 1. **Section 1 — Choose Trigger Condition**: Any Comment vs. Specific Keywords with quick-pick chips (`PRICE`, `DETAILS`, `LINK`, `SEND`, `INFO`, `LOCATION`, `BROCHURE`).
-2. **Section 2 — Public Comment Reply**: Editable input with one-tap preset reply chips (`"Sent you the details in DM! 📩"`, `"Check your DM! ✨"`, `"Just messaged you the link! 🙌"`, `"Shared all info in your inbox ✅"`).
-3. **Section 3 — Direct Message (DM) & Done**: Editable DM message textarea with starter presets, live chat bubble preview, and prominent "Save Automation" / "Done" activation CTA.
+2. **Section 2 — Public Comment Reply**: Editable input with personalized `"Hello {name} ..."` reply presets and `+ {name}` insertion tag.
+3. **Section 3 — Direct Message (DM) & Done**: Compact DM textarea (no cluttered preview card), **Safe Inbox Mode (Keep DMs out of Hidden/Spam)** toggle (default ON, synced across `safe_inbox_mode` and `anti_spam_protection`), and thumb-friendly **Save Automation** CTA.
 
 ---
 
@@ -194,14 +194,14 @@ The automation builder (`components/dashboard/automations-manager.jsx`) guides t
 - **Production Build Cleanliness**: Code must cleanly compile via `npm run build`.
 
 ### Mandatory Hardening Rules for Future Sessions
-1. **Session-Only `organization_id` Scoping**: Every customer API route must resolve `organizationId` exclusively from `getCurrentSession(req)` — never trust client-supplied organization IDs or fall back to `"default_org"`.
+1. **Session-Only `organization_id` Scoping & Token Secrecy**: Every customer API route must resolve `organizationId` exclusively from `getCurrentSession(req)` — never trust client-supplied organization IDs or fall back to `"default_org"`. Never log decrypted OAuth/page tokens or stack traces.
 2. **`/api/admin/*` RBAC**: Every Super Admin route must call `requireSuperAdmin(req)` before executing any query or mutation.
 3. **Centralized Meta Client & Host Routing**: Route all Meta Graph calls through `lib/meta/client.js` (`metaFetch`), preserving `IG*` -> `graph.instagram.com/v21.0` vs. `EAA*` -> `graph.facebook.com/v21.0` prefix routing and `AbortSignal.timeout(4500)`.
-4. **Coherent Cache Invalidation**: Every mutation on `/api/automations/**` or `/api/accounts/**` (and `accountStore.saveAccount`/`disconnectAccount`) must call `invalidateAutomationCache(organizationId, accountId)`.
-5. **Idempotency & Self-Echo Guard**: Reject self-comments (`commenterId` matching own account/page) and message echoes (`is_echo === true` / `senderId === recipientId`); deduplicate with 5-minute TTL RAM keys plus database uniqueness.
+4. **Hot-Path & Cache Coherency**: Keep `/api/webhooks/meta` free of blocking DB log writes or extra `GET` profile fetches (defer logging into isolated `after()` `try/catch`). Invalidate the in-memory cache (`invalidateAutomationCache`) inside every `/api/automations/**` and `/api/accounts/**` mutation (including `accountStore.saveAccount`/`disconnectAccount`).
+5. **Idempotency & Self-Echo Guard**: Reject self-comments (`commenterId` matching own account/page) and message echoes (`is_echo === true` / `senderId === recipientId`); deduplicate `comment_id` and `message.mid` with 5-minute TTL RAM keys plus database uniqueness.
 6. **Additive-Only Migrations**: Create sequential `.sql` migrations using `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` with safe defaults — never drop columns or break older rows.
 7. **Portal Modal Blocking**: Mount overlay modals via `createPortal(..., document.body)` at `z-[100]`, apply `inert` on the underlying dashboard container, and lock `document.body.style.overflow = "hidden"` while open.
-8. **Verification Gate**: Always run both `npm run lint` and `npm run build` with zero errors before completing any change.
+8. **Verification Gate**: Always run both `npm run lint` and `npm run build` with zero errors before committing.
 
 ---
 
@@ -283,5 +283,6 @@ All required environment variables are documented in `.env.example`:
 - `META_CONFIG_ID`: Meta Configuration ID (`1106955532119603`).
 - `META_REDIRECT_URI`: OAuth callback URI (`https://rawreply.vercel.app/api/auth/meta/callback`).
 - `META_WEBHOOK_VERIFY_TOKEN`: Webhook subscription verification token.
+- `CRON_SECRET`: Shared bearer secret authenticating scheduled `/api/cron/drain-queue` calls.
 - `NEXT_PUBLIC_APP_URL`: Base application URL.
 - `MICROSOFT_CLIENT_ID` & `MICROSOFT_CLIENT_SECRET`: Azure Entra credentials for Excel sync.
