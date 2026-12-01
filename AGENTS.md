@@ -144,7 +144,7 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
    `automation_executions`, `automation_logs` (recording both `private_dm_ms` &
    `public_reply_ms`), `system_errors`, and `captured_leads`.
 
-[Fair Bulkhead Queue Drain] (`GET /api/cron/drain-queue` via `* * * * *` cron)
+[Fair Bulkhead Queue Drain] (`GET /api/cron/drain-queue` via daily `"0 3 * * *"` cron or external `CRON_SECRET` scheduler)
 Claims up to 11 items per `instagram_account_id` per minute (`FOR UPDATE SKIP LOCKED`),
 expires items > 6d 23h old (`'expired'`), and retries transient errors up to 3 attempts.
 ```
@@ -236,7 +236,7 @@ app/
       microsoft/                    → Microsoft OAuth authorize & callback
     automations/                    → CRUD automations, /logs, & /test-simulate endpoint
     cron/
-      drain-queue/route.js          → Fair bulkhead worker draining webhook_queue (* * * * *)
+      drain-queue/route.js          → Fair bulkhead worker draining webhook_queue (0 3 * * *)
     dashboard/overview/route.js     → Overview metrics & primary account state
     instagram/media/route.js        → Cached media lookup & on-demand sync
     integrations/                   → Integration statuses & Microsoft workbooks/worksheets
