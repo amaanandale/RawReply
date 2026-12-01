@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import Image from "next/image";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -347,8 +348,30 @@ export function DashboardOverviewClient({ initialOverviewData }) {
   const videoCount = media.filter((m) => m.mediaType === "VIDEO").length;
   const imageCount = media.filter((m) => m.mediaType !== "VIDEO").length;
 
+  const isClient = React.useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+  const isQuickModalOpen = Boolean(quickBuilderOpen && selectedPost);
+
+  // Lock background page scroll while Quick Automation Modal is open
+  React.useEffect(() => {
+    if (!isQuickModalOpen || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isQuickModalOpen]);
+
   return (
-    <div className="space-y-8">
+    <>
+      <div
+        inert={isQuickModalOpen || undefined}
+        aria-hidden={isQuickModalOpen ? "true" : undefined}
+        className={`space-y-8 ${isQuickModalOpen ? "pointer-events-none select-none" : ""}`}
+      >
       {/* Action Notification Banner */}
       {actionNotice && (
         <div
@@ -848,11 +871,27 @@ export function DashboardOverviewClient({ initialOverviewData }) {
       {/* Real-Time Automation & Error Logs Section */}
       <AutomationLogsSection />
 
-      {/* Quick Automation Builder Modal */}
-      {quickBuilderOpen && selectedPost && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto animate-in fade-in duration-200">
-          <div className="w-full max-w-lg rounded-xl border border-border bg-card shadow-xl overflow-hidden my-8">
-            <div className="flex items-center justify-between border-b border-border p-4 bg-muted/30">
+      </div>
+
+      {/* Quick Automation Builder Modal (Portal z-[100]) */}
+      {isClient &&
+        quickBuilderOpen &&
+        selectedPost &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4 pointer-events-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setQuickBuilderOpen(false);
+            }}
+          >
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-lg rounded-xl border border-border bg-card shadow-xl overflow-hidden max-h-[92vh] flex flex-col"
+            >
+            <div className="shrink-0 flex items-center justify-between border-b border-border p-4 bg-muted/30">
               <div className="flex items-center gap-2">
                 <div className="flex size-7 items-center justify-center rounded-md bg-primary-accent text-white">
                   <Sparkles className="size-4" />
@@ -874,7 +913,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
               </button>
             </div>
 
-            <form onSubmit={handleSaveAutomation} className="p-4 sm:p-5 space-y-4">
+            <form onSubmit={handleSaveAutomation} className="p-4 sm:p-5 space-y-4 overflow-y-auto flex-1">
               {/* Selected Post Preview */}
               <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/20 p-3">
                 <div className="relative size-14 rounded-md overflow-hidden bg-muted shrink-0">
@@ -1039,10 +1078,11 @@ export function DashboardOverviewClient({ initialOverviewData }) {
                 </Button>
               </div>
             </form>
-          </div>
-        </div>
-      )}
-    </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
   );
 }
 

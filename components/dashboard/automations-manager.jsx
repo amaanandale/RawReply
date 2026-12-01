@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
@@ -335,6 +336,23 @@ export function AutomationsManager() {
     }
   }, []);
 
+  const isClient = React.useSyncExternalStore(
+    () => () => {},
+    () => true,
+    () => false
+  );
+  const anyModalOpen = builderOpen || historyModalOpen || testModalOpen;
+
+  // Lock background page scroll whenever any modal is open
+  React.useEffect(() => {
+    if (!anyModalOpen || typeof document === "undefined") return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [anyModalOpen]);
+
   // Close builder on Escape key
   React.useEffect(() => {
     if (!builderOpen) return;
@@ -611,7 +629,12 @@ export function AutomationsManager() {
   });
 
   return (
-    <div className="space-y-6">
+    <>
+      <div
+        inert={anyModalOpen || undefined}
+        aria-hidden={anyModalOpen ? "true" : undefined}
+        className={`space-y-6 ${anyModalOpen ? "pointer-events-none select-none" : ""}`}
+      >
       {/* Top Header & Mode Tabs */}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
@@ -1216,16 +1239,26 @@ export function AutomationsManager() {
       )}
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* INTERACTIVE AUTOMATION BUILDER MODAL                       */}
+      {/* INTERACTIVE AUTOMATION BUILDER MODAL (PORTAL z-[100])      */}
       {/* ────────────────────────────────────────────────────────── */}
-      {builderOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) handleCloseBuilder();
-          }}
-        >
-          <div className="relative w-full max-w-xl rounded-2xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+      </div>
+
+      {isClient &&
+        builderOpen &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4 pointer-events-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) handleCloseBuilder();
+            }}
+          >
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-xl rounded-2xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden max-h-[92vh] flex flex-col"
+            >
             {/* Modal Header (Pinned, shrink-0) */}
             <div className="shrink-0 flex items-center justify-between p-3.5 sm:p-4 border-b border-border bg-muted/20">
               <div>
@@ -1715,16 +1748,30 @@ export function AutomationsManager() {
                 </div>
               )}
             </div>
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* EXECUTION HISTORY MODAL                                   */}
+      {/* EXECUTION HISTORY MODAL (PORTAL z-[100])                   */}
       {/* ────────────────────────────────────────────────────────── */}
-      {historyModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="relative w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden my-8 max-h-[85vh] flex flex-col">
+      {isClient &&
+        historyModalOpen &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4 pointer-events-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setHistoryModalOpen(false);
+            }}
+          >
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden max-h-[85vh] flex flex-col"
+            >
             <div className="flex items-center justify-between p-4 border-b border-border bg-muted/20">
               <div>
                 <h3 className="font-bold text-sm text-foreground flex items-center gap-2">
@@ -1815,16 +1862,30 @@ export function AutomationsManager() {
                 Close
               </Button>
             </div>
-          </div>
-        </div>
-      )}
+            </div>
+          </div>,
+          document.body
+        )}
 
       {/* ────────────────────────────────────────────────────────── */}
-      {/* TEST PIPELINE SIMULATION MODAL                             */}
+      {/* TEST PIPELINE SIMULATION MODAL (PORTAL z-[100])            */}
       {/* ────────────────────────────────────────────────────────── */}
-      {testModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
-          <div className="relative w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden my-8 max-h-[90vh] flex flex-col">
+      {isClient &&
+        testModalOpen &&
+        createPortal(
+          <div
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-3 sm:p-4 pointer-events-auto"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setTestModalOpen(false);
+            }}
+          >
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-w-2xl rounded-xl border border-border bg-card text-card-foreground shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            >
             <div className="flex items-center justify-between p-4 border-b border-border bg-muted/20">
               <div>
                 <h3 className="font-bold text-sm text-foreground flex items-center gap-2">
@@ -1974,9 +2035,10 @@ export function AutomationsManager() {
                 Close
               </Button>
             </div>
-          </div>
-        </div>
-      )}
-    </div>
+            </div>
+          </div>,
+          document.body
+        )}
+    </>
   );
 }
