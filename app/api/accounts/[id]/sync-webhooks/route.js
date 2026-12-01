@@ -5,6 +5,7 @@ import { db } from "@/lib/db/client";
 import {
   subscribeInstagramAccountToWebhooks,
   subscribePageToWebhooks,
+  sanitizeAndValidateAccessToken,
 } from "@/lib/meta/client";
 import { logSystemError, ERROR_CATEGORIES, ERROR_SEVERITIES } from "@/lib/monitoring/error-logger";
 
@@ -57,7 +58,10 @@ export async function POST(req, context) {
     if (isFb) {
       // Facebook Page subscription
       const pageId = account.pageId || account.facebookPageId || account.id;
-      const pageToken = tokens.pageToken || tokens.accessToken;
+      const pageToken = sanitizeAndValidateAccessToken(
+        tokens.pageToken || tokens.accessToken,
+        `syncWebhooks:${displayName}`
+      );
       await subscribePageToWebhooks({
         pageId,
         pageAccessToken: pageToken,
@@ -65,15 +69,18 @@ export async function POST(req, context) {
     } else {
       // Instagram Professional account subscription
       const igBusinessId = account.instagramBusinessId || account.id;
-      const effectiveToken = tokens.pageToken || tokens.accessToken;
+      const effectiveToken = sanitizeAndValidateAccessToken(
+        tokens.pageToken || tokens.accessToken,
+        `syncWebhooks:${displayName}`
+      );
 
       await subscribeInstagramAccountToWebhooks({
         instagramBusinessId: igBusinessId,
         accessToken: effectiveToken,
       });
 
-      // If connected via Facebook Page, also verify page webhooks
-      if (account.pageId && tokens.pageToken) {
+      // If connected via a distinct Facebook Page, also verify page webhooks
+      if (account.pageId && account.pageId !== igBusinessId && tokens.pageToken && !effectiveToken.startsWith("IG")) {
         try {
           await subscribePageToWebhooks({
             pageId: account.pageId,

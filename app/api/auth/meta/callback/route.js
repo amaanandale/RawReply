@@ -11,12 +11,13 @@ import {
   exchangeCodeForUserToken,
   exchangeForLongLivedToken,
   fetchAllInstagramAccounts,
-  fetchPagesWithInstagramAccounts,
   fetchUserFacebookPages,
   subscribePageToWebhooks,
   subscribeInstagramAccountToWebhooks,
   fetchInstagramMedia,
   graphRequest,
+  instagramFetch,
+  sanitizeAndValidateAccessToken,
 } from "@/lib/meta/client";
 import { db } from "@/lib/db/client";
 import { accountStore } from "@/lib/storage/account-store";
@@ -374,17 +375,39 @@ export async function GET(req) {
       })
     );
 
-    // 6. Exchange authorization code for short-lived token
-    const tokenResponse = await exchangeCodeForUserToken({
+    // 6. Exchange authorization code for short-lived token (store raw access_token string only)
+    const tokenData = await exchangeCodeForUserToken({
       code,
       redirectUri,
     });
-    const shortLivedToken = tokenResponse.access_token;
+    if (!tokenData || typeof tokenData.access_token !== "string") {
+      throw new Error("Meta OAuth token exchange did not return a valid access_token string.");
+    }
+    const shortLivedToken = sanitizeAndValidateAccessToken(
+      tokenData.access_token,
+      "MetaOAuthCallback:shortLivedToken"
+    );
 
-    // 7. Exchange for 60-day long-lived User token
-    const longLivedResponse = await exchangeForLongLivedToken(shortLivedToken);
-    const longLivedUserToken = longLivedResponse.access_token;
-    const expiresInSeconds = longLivedResponse.expires_in || 60 * 24 * 60 * 60;
+    // 7. Exchange for 60-day long-lived User token (routes IG* to graph.instagram.com, EAA* to graph.facebook.com)
+    let longLivedUserToken = shortLivedToken;
+    let expiresInSeconds = tokenData.expires_in || 60 * 24 * 60 * 60;
+    try {
+      const longLivedResponse = await exchangeForLongLivedToken(shortLivedToken);
+      if (longLivedResponse && typeof longLivedResponse.access_token === "string" && longLivedResponse.access_token.trim()) {
+        longLivedUserToken = sanitizeAndValidateAccessToken(
+          longLivedResponse.access_token,
+          "MetaOAuthCallback:longLivedToken"
+        );
+        if (longLivedResponse.expires_in) {
+          expiresInSeconds = longLivedResponse.expires_in;
+        }
+      }
+    } catch (exchangeErr) {
+      console.warn(
+        "[MetaOAuthCallback] Long-lived token exchange fallback to exchanged token:",
+        exchangeErr.message
+      );
+    }
     const tokenExpiresAt = new Date(Date.now() + expiresInSeconds * 1000).toISOString();
 
     const isPlatform = organizationId === "org_platform_super_admin";
@@ -498,72 +521,99 @@ export async function GET(req) {
 
     // ─────────────────────────────────────────────────────────────
     // BRANCH B: INSTAGRAM PROFESSIONAL ACCOUNT CONNECTION FLOW
-    // 1. First query /me/assigned_instagram_accounts for standalone Instagram Professional accounts
-    // 2. If assigned_instagram_accounts is empty, query /me/accounts for Facebook-linked accounts
-    // 3. Fallback to comprehensive discovery (businesses, assigned_pages)
+    // Routes IG* tokens to graph.instagram.com/v21.0/me and EAA* tokens to graph.facebook.com/v21.0
     // ─────────────────────────────────────────────────────────────
     let availableInstagramAccounts = [];
 
-    // 1. Standalone Instagram Accounts via /me/assigned_instagram_accounts (Meta Unified Login)
-    try {
-      const assignedRes = await graphRequest(
-        `me/assigned_instagram_accounts?fields=id,username,name,profile_picture_url,followers_count&access_token=${encodeURIComponent(longLivedUserToken)}`
-      );
-      const assignedList = assignedRes.data || [];
-      for (const item of assignedList) {
-        if (!item.id) continue;
-        availableInstagramAccounts.push({
-          instagram: {
-            id: item.id,
-            username: item.username || `ig_${item.id}`,
-            name: item.name || item.username || "Instagram Account",
-            profilePictureUrl: item.profile_picture_url || null,
-            followersCount: item.followers_count || 0,
-            accountType: "BUSINESS",
-          },
-          pageId: null,
-          pageName: null,
-          pageToken: longLivedUserToken,
-          isUnifiedLogin: true,
-          isStandalone: true,
-        });
-      }
-    } catch (assignedErr) {
-      console.warn("[MetaOAuthCallback] /me/assigned_instagram_accounts check note:", assignedErr.message);
-    }
-
-    // 2. If empty, fall back to Facebook Pages via /me/accounts for Facebook-linked accounts
-    if (availableInstagramAccounts.length === 0) {
+    if (longLivedUserToken.startsWith("IG")) {
       try {
-        const pagesRes = await graphRequest(
-          `me/accounts?fields=id,name,access_token,instagram_business_account{id,username,name,profile_picture_url,followers_count}&access_token=${encodeURIComponent(longLivedUserToken)}`
+        const meRes = await instagramFetch(
+          `me?fields=user_id,id,username,name,profile_picture_url,followers_count,account_type`,
+          { accessToken: longLivedUserToken }
         );
-        const pagesList = pagesRes.data || [];
-        for (const page of pagesList) {
-          if (!page.instagram_business_account?.id) continue;
-          const ig = page.instagram_business_account;
+        const igId = String(meRes.user_id || meRes.id || "");
+        if (igId) {
           availableInstagramAccounts.push({
             instagram: {
-              id: ig.id,
-              username: ig.username || `ig_${ig.id}`,
-              name: ig.name || ig.username || page.name,
-              profilePictureUrl: ig.profile_picture_url || null,
-              followersCount: ig.followers_count || 0,
-              accountType: "BUSINESS",
+              id: igId,
+              username: meRes.username || `ig_${igId}`,
+              name: meRes.name || meRes.username || "Instagram Account",
+              profilePictureUrl: meRes.profile_picture_url || null,
+              followersCount: meRes.followers_count || 0,
+              accountType: meRes.account_type || "BUSINESS",
             },
-            pageId: page.id,
-            pageName: page.name,
-            pageToken: page.access_token,
-            isUnifiedLogin: false,
-            isStandalone: false,
+            pageId: null,
+            pageName: null,
+            pageToken: longLivedUserToken,
+            isUnifiedLogin: true,
+            isStandalone: true,
           });
         }
-      } catch (pagesErr) {
-        console.warn("[MetaOAuthCallback] /me/accounts check note:", pagesErr.message);
+      } catch (igMeErr) {
+        console.warn("[MetaOAuthCallback] graph.instagram.com /me check note:", igMeErr.message);
+      }
+    } else {
+      // 1. Standalone Instagram Accounts via /me/assigned_instagram_accounts (Meta Unified Login)
+      try {
+        const assignedRes = await graphRequest(
+          `me/assigned_instagram_accounts?fields=id,username,name,profile_picture_url,followers_count&access_token=${encodeURIComponent(longLivedUserToken)}`
+        );
+        const assignedList = assignedRes.data || [];
+        for (const item of assignedList) {
+          if (!item.id) continue;
+          availableInstagramAccounts.push({
+            instagram: {
+              id: item.id,
+              username: item.username || `ig_${item.id}`,
+              name: item.name || item.username || "Instagram Account",
+              profilePictureUrl: item.profile_picture_url || null,
+              followersCount: item.followers_count || 0,
+              accountType: "BUSINESS",
+            },
+            pageId: null,
+            pageName: null,
+            pageToken: longLivedUserToken,
+            isUnifiedLogin: true,
+            isStandalone: true,
+          });
+        }
+      } catch (assignedErr) {
+        console.warn("[MetaOAuthCallback] /me/assigned_instagram_accounts check note:", assignedErr.message);
+      }
+
+      // 2. If empty, fall back to Facebook Pages via /me/accounts for Facebook-linked accounts
+      if (availableInstagramAccounts.length === 0) {
+        try {
+          const pagesRes = await graphRequest(
+            `me/accounts?fields=id,name,access_token,instagram_business_account{id,username,name,profile_picture_url,followers_count}&access_token=${encodeURIComponent(longLivedUserToken)}`
+          );
+          const pagesList = pagesRes.data || [];
+          for (const page of pagesList) {
+            if (!page.instagram_business_account?.id) continue;
+            const ig = page.instagram_business_account;
+            availableInstagramAccounts.push({
+              instagram: {
+                id: ig.id,
+                username: ig.username || `ig_${ig.id}`,
+                name: ig.name || ig.username || page.name,
+                profilePictureUrl: ig.profile_picture_url || null,
+                followersCount: ig.followers_count || 0,
+                accountType: "BUSINESS",
+              },
+              pageId: page.id,
+              pageName: page.name,
+              pageToken: page.access_token,
+              isUnifiedLogin: false,
+              isStandalone: false,
+            });
+          }
+        } catch (pagesErr) {
+          console.warn("[MetaOAuthCallback] /me/accounts check note:", pagesErr.message);
+        }
       }
     }
 
-    // 3. Fallback to comprehensive discovery if both direct queries were empty
+    // 3. Fallback to comprehensive discovery if direct queries were empty
     if (availableInstagramAccounts.length === 0) {
       try {
         availableInstagramAccounts = await fetchAllInstagramAccounts(longLivedUserToken);
@@ -638,7 +688,12 @@ export async function GET(req) {
       }
 
       // 2. Subscribe direct Instagram Account webhooks (comments, messages)
-      const effectiveToken = target.pageToken || longLivedUserToken;
+      const effectiveToken = sanitizeAndValidateAccessToken(
+        target.pageToken || longLivedUserToken,
+        `MetaOAuthCallback:${target.instagram.username}`
+      );
+      const tokenLoginProvider = effectiveToken.startsWith("IG") ? "instagram" : "facebook";
+
       try {
         await subscribeInstagramAccountToWebhooks({
           instagramBusinessId: target.instagram.id,
@@ -656,17 +711,18 @@ export async function GET(req) {
         );
       }
 
-      // Durably save the account in AccountStore with AES-256-GCM encrypted tokens
+      // Durably save the account in AccountStore with AES-256-GCM encrypted raw access_token string
       await accountStore.saveAccount({
         organizationId,
         platform: "instagram",
+        loginProvider: tokenLoginProvider,
         id: target.instagram.id,
         instagramBusinessId: target.instagram.id,
         username: target.instagram.username,
         name: target.instagram.name,
         profilePictureUrl: target.instagram.profilePictureUrl,
         accountType: target.instagram.accountType || "BUSINESS",
-        pageId: target.pageId || target.instagram.id,
+        pageId: target.pageId || null,
         pageName: target.pageName || target.instagram.name || target.instagram.username,
         accessToken: longLivedUserToken,
         pageToken: effectiveToken,
