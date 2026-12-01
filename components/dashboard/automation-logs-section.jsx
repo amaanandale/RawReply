@@ -10,7 +10,8 @@ import {
   Loader2,
   MessageSquare,
   Send,
-  ExternalLink,
+  Clock,
+  Info,
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
@@ -18,6 +19,15 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Instagram, Facebook } from "@/components/shared/icons";
+
+export function formatDurationMs(ms) {
+  if (ms === null || ms === undefined || Number.isNaN(Number(ms))) return null;
+  const n = Math.max(0, Number(ms));
+  if (n >= 1000) {
+    return `${(n / 1000).toFixed(1)}s`;
+  }
+  return `${Math.round(n)}ms`;
+}
 
 /**
  * Maps raw Meta error codes and messages into human-readable diagnostic badges
@@ -292,6 +302,26 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
               const badgeInfo = (!isSuccess && log.errorMessage)
                 ? getErrorBadgeInfo(log.errorCode, log.errorMessage, log.stepFailed)
                 : null;
+              const timing = log.details?.timing || null;
+              const totalMs = timing?.total_processing_ms ?? log.durationMs ?? null;
+              const hasTimingInfo = timing !== null || totalMs !== null;
+              const timingSegments = timing
+                ? [
+                    timing.meta_delivery_lag_ms !== null && timing.meta_delivery_lag_ms !== undefined
+                      ? `Meta queue: ${formatDurationMs(timing.meta_delivery_lag_ms)}`
+                      : null,
+                    timing.db_lookup_ms !== null && timing.db_lookup_ms !== undefined
+                      ? `DB: ${formatDurationMs(timing.db_lookup_ms)}`
+                      : null,
+                    timing.public_reply_ms !== null && timing.public_reply_ms !== undefined
+                      ? `Reply: ${formatDurationMs(timing.public_reply_ms)}`
+                      : null,
+                    timing.private_dm_ms !== null && timing.private_dm_ms !== undefined
+                      ? `DM: ${formatDurationMs(timing.private_dm_ms)}`
+                      : null,
+                  ].filter(Boolean)
+                : [];
+              const canExpand = Boolean(log.errorMessage || hasTimingInfo);
               const isExpanded = expandedLogId === log.id;
 
               return (
@@ -334,6 +364,17 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
                           </span>
                         )}
                       </Badge>
+
+                      {/* Info / Timing Trace Badge */}
+                      {totalMs !== null && (
+                        <Badge
+                          variant="outline"
+                          className="bg-sky-50/80 dark:bg-sky-950/30 text-sky-800 dark:text-sky-300 border-sky-200 dark:border-sky-800/60 text-[10px] font-mono font-semibold inline-flex items-center gap-1"
+                        >
+                          <Clock className="size-2.5" />
+                          <span>Total: {formatDurationMs(totalMs)}</span>
+                        </Badge>
+                      )}
                     </div>
 
                     {/* Status Badge & Timestamp */}
@@ -359,19 +400,21 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
                     </div>
                   </div>
 
-                  {/* Diagnostic Badges & Summary */}
-                  {badgeInfo && (
-                    <div className="flex flex-wrap items-center gap-2 pt-1">
-                      <Badge
-                        variant={badgeInfo.variant === "warning" ? "outline" : badgeInfo.variant}
-                        className={
-                          badgeInfo.variant === "warning"
-                            ? "bg-amber-100/80 text-amber-900 border-amber-300 text-[11px] font-semibold"
-                            : "text-[11px] font-semibold"
-                        }
-                      >
-                        {badgeInfo.label}
-                      </Badge>
+                  {/* Diagnostic Badges & Timing Trace Summary */}
+                  {(badgeInfo || canExpand) && (
+                    <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                      {badgeInfo && (
+                        <Badge
+                          variant={badgeInfo.variant === "warning" ? "outline" : badgeInfo.variant}
+                          className={
+                            badgeInfo.variant === "warning"
+                              ? "bg-amber-100/80 text-amber-900 border-amber-300 text-[11px] font-semibold"
+                              : "text-[11px] font-semibold"
+                          }
+                        >
+                          {badgeInfo.label}
+                        </Badge>
+                      )}
 
                       {log.stepFailed && (
                         <span className="text-[11px] text-muted-foreground font-medium">
@@ -379,31 +422,125 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
                         </span>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() => toggleExpand(log.id)}
-                        className="inline-flex items-center gap-1 text-[11px] text-primary-accent hover:underline ml-auto font-medium"
-                      >
-                        <span>{isExpanded ? "Hide Details" : "Inspect Meta Error"}</span>
-                        {isExpanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
-                      </button>
+                      {timingSegments.length > 0 && (
+                        <span className="text-[11px] text-muted-foreground font-mono inline-flex items-center gap-1">
+                          <Info className="size-3 text-sky-600 shrink-0" />
+                          <span>
+                            {totalMs !== null ? `Total: ${formatDurationMs(totalMs)} (` : ""}
+                            {timingSegments.join(" · ")}
+                            {totalMs !== null ? ")" : ""}
+                          </span>
+                        </span>
+                      )}
+
+                      {canExpand && (
+                        <button
+                          type="button"
+                          onClick={() => toggleExpand(log.id)}
+                          className="inline-flex items-center gap-1 text-[11px] text-primary-accent hover:underline ml-auto font-medium"
+                        >
+                          <span>
+                            {isExpanded
+                              ? "Hide Details"
+                              : log.errorMessage
+                              ? "Inspect Error & Timing"
+                              : "View Timing Breakdown"}
+                          </span>
+                          {isExpanded ? <ChevronUp className="size-3" /> : <ChevronDown className="size-3" />}
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {/* Expandable Meta Error Details */}
-                  {isExpanded && log.errorMessage && (
-                    <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-xs space-y-1.5 mt-2">
-                      <div className="flex items-center justify-between text-[11px] font-semibold text-destructive">
-                        <span>Exact Meta Graph API Error Trace:</span>
-                        {log.errorCode && <span className="font-mono">Code: {log.errorCode}</span>}
-                      </div>
-                      <p className="font-mono text-[11px] text-destructive/90 break-words bg-background/80 p-2 rounded border border-destructive/15">
-                        {log.errorMessage}
-                      </p>
-                      {badgeInfo?.hint && (
-                        <p className="text-[11px] text-muted-foreground">
-                          <strong className="text-foreground">Suggested Fix:</strong> {badgeInfo.hint}
-                        </p>
+                  {/* Expandable Timing Breakdown & Meta Error Details */}
+                  {isExpanded && canExpand && (
+                    <div className="space-y-2 mt-2">
+                      {hasTimingInfo && (
+                        <div className="rounded-md border border-sky-200/80 dark:border-sky-800/50 bg-sky-50/50 dark:bg-sky-950/20 p-3 text-xs space-y-2">
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-sky-800 dark:text-sky-300">
+                            <span className="inline-flex items-center gap-1.5">
+                              <Clock className="size-3.5" />
+                              Step-by-Step Timing & Info Trace
+                            </span>
+                            {totalMs !== null && (
+                              <span className="font-mono">Server Total: {formatDurationMs(totalMs)}</span>
+                            )}
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono">
+                            <div className="rounded bg-background/80 p-2 border border-border/60">
+                              <div className="text-[9px] uppercase text-muted-foreground font-sans font-semibold">Meta Queue Lag</div>
+                              <div className="font-bold text-foreground mt-0.5">
+                                {timing?.meta_delivery_lag_ms !== null && timing?.meta_delivery_lag_ms !== undefined
+                                  ? formatDurationMs(timing.meta_delivery_lag_ms)
+                                  : "N/A"}
+                              </div>
+                            </div>
+                            <div className="rounded bg-background/80 p-2 border border-border/60">
+                              <div className="text-[9px] uppercase text-muted-foreground font-sans font-semibold">DB Lookup</div>
+                              <div className="font-bold text-foreground mt-0.5">
+                                {timing?.db_lookup_ms !== null && timing?.db_lookup_ms !== undefined
+                                  ? formatDurationMs(timing.db_lookup_ms)
+                                  : "N/A"}
+                              </div>
+                            </div>
+                            <div className="rounded bg-background/80 p-2 border border-border/60">
+                              <div className="text-[9px] uppercase text-muted-foreground font-sans font-semibold">Public Reply</div>
+                              <div className="font-bold text-foreground mt-0.5">
+                                {timing?.public_reply_ms !== null && timing?.public_reply_ms !== undefined
+                                  ? formatDurationMs(timing.public_reply_ms)
+                                  : "Skipped"}
+                              </div>
+                            </div>
+                            <div className="rounded bg-background/80 p-2 border border-border/60">
+                              <div className="text-[9px] uppercase text-muted-foreground font-sans font-semibold">Private DM</div>
+                              <div className="font-bold text-foreground mt-0.5">
+                                {timing?.private_dm_ms !== null && timing?.private_dm_ms !== undefined
+                                  ? formatDurationMs(timing.private_dm_ms)
+                                  : "Skipped"}
+                              </div>
+                            </div>
+                            <div className="rounded bg-background/80 p-2 border border-border/60 col-span-2 sm:col-span-1">
+                              <div className="text-[9px] uppercase text-muted-foreground font-sans font-semibold">RawReply Total</div>
+                              <div className="font-bold text-sky-700 dark:text-sky-300 mt-0.5">
+                                {totalMs !== null ? formatDurationMs(totalMs) : "N/A"}
+                              </div>
+                            </div>
+                          </div>
+                          {log.details?.commenterUsername && (
+                            <div className="text-[10px] text-muted-foreground flex flex-wrap items-center gap-2 pt-0.5">
+                              <span>Commenter: <strong className="text-foreground">@{log.details.commenterUsername}</strong></span>
+                              {log.details?.commenterDisplayName && (
+                                <>
+                                  <span>•</span>
+                                  <span>Greeting Name: <strong className="text-foreground">{log.details.commenterDisplayName}</strong></span>
+                                </>
+                              )}
+                              {log.details?.matchedKeyword && (
+                                <>
+                                  <span>•</span>
+                                  <span>Matched: <code className="bg-muted px-1 rounded">{log.details.matchedKeyword}</code></span>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {log.errorMessage && (
+                        <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-xs space-y-1.5">
+                          <div className="flex items-center justify-between text-[11px] font-semibold text-destructive">
+                            <span>Exact Meta Graph API Error Trace:</span>
+                            {log.errorCode && <span className="font-mono">Code: {log.errorCode}</span>}
+                          </div>
+                          <p className="font-mono text-[11px] text-destructive/90 break-words bg-background/80 p-2 rounded border border-destructive/15">
+                            {log.errorMessage}
+                          </p>
+                          {badgeInfo?.hint && (
+                            <p className="text-[11px] text-muted-foreground">
+                              <strong className="text-foreground">Suggested Fix:</strong> {badgeInfo.hint}
+                            </p>
+                          )}
+                        </div>
                       )}
                     </div>
                   )}

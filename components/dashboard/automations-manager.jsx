@@ -40,10 +40,10 @@ import { Card, CardHeader, CardTitle, CardDescription, CardContent } from "@/com
 const QUICK_KEYWORD_CHIPS = ["PRICE", "DETAILS", "LINK", "SEND", "INFO", "LOCATION", "BROCHURE"];
 
 const PUBLIC_REPLY_PRESETS = [
-  "Sent you the details in DM! 📩",
-  "Check your DM! ✨",
-  "Just messaged you the link! 🙌",
-  "Shared all info in your inbox ✅",
+  "Hello {name}, sent you the details in DM! 📩",
+  "Hello {name}! Just messaged you the link ✨",
+  "Hello {name}, check your inbox for all info 🙌",
+  "Hello {name}! Shared everything in your DM ✅",
 ];
 
 const DM_STARTER_PRESETS = [
@@ -103,11 +103,15 @@ export function AutomationsManager() {
   const [formKeywords, setFormKeywords] = React.useState("");
   const [formKeywordMatchType, setFormKeywordMatchType] = React.useState("contains"); // 'contains' | 'exact'
   const [formPublicReplyEnabled, setFormPublicReplyEnabled] = React.useState(true);
-  const [formPublicReplyText, setFormPublicReplyText] = React.useState("Thanks for commenting! Check your DM.");
+  const [formPublicReplyText, setFormPublicReplyText] = React.useState(
+    "Hello {name}, sent you the details in DM! 📩"
+  );
   const [formDmEnabled, setFormDmEnabled] = React.useState(true);
   const [formDmText, setFormDmText] = React.useState(
     "Hi! Thanks for your comment. Please reply with your mobile phone number so our team can send you the full details."
   );
+  const publicReplyTextareaRef = React.useRef(null);
+  const dmTextareaRef = React.useRef(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [formError, setFormError] = React.useState(null);
   const [formSuccess, setFormSuccess] = React.useState(null);
@@ -168,6 +172,42 @@ export function AutomationsManager() {
 
   const handleSetDmPreset = (text) => {
     setFormDmText(text);
+    if (!formDmEnabled) setFormDmEnabled(true);
+  };
+
+  const handleInsertNameTag = (target) => {
+    const token = "{name}";
+    if (target === "reply") {
+      const el = publicReplyTextareaRef.current;
+      if (el && typeof el.selectionStart === "number") {
+        const start = el.selectionStart;
+        const end = el.selectionEnd;
+        const next = formPublicReplyText.slice(0, start) + token + formPublicReplyText.slice(end);
+        setFormPublicReplyText(next);
+        requestAnimationFrame(() => {
+          el.focus();
+          el.setSelectionRange(start + token.length, start + token.length);
+        });
+      } else {
+        setFormPublicReplyText((prev) => (prev ? `${prev.trimEnd()} ${token}` : `Hello ${token}, `));
+      }
+      if (!formPublicReplyEnabled) setFormPublicReplyEnabled(true);
+      return;
+    }
+
+    const el = dmTextareaRef.current;
+    if (el && typeof el.selectionStart === "number") {
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const next = formDmText.slice(0, start) + token + formDmText.slice(end);
+      setFormDmText(next);
+      requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start + token.length, start + token.length);
+      });
+    } else {
+      setFormDmText((prev) => (prev ? `${prev.trimEnd()} ${token}` : `Hi ${token}! `));
+    }
     if (!formDmEnabled) setFormDmEnabled(true);
   };
 
@@ -315,11 +355,7 @@ export function AutomationsManager() {
     setFormKeywords("");
     setFormKeywordMatchType("contains");
     setFormPublicReplyEnabled(true);
-    setFormPublicReplyText(
-      isFacebookAccount
-        ? "Thanks for your comment! I just sent you a private message with details."
-        : "Thanks for commenting! Check your DM."
-    );
+    setFormPublicReplyText("Hello {name}, sent you the details in DM! 📩");
     setFormDmEnabled(true);
     setFormDmText(
       "Hi! Thanks for reaching out. Please reply with your mobile phone number so our team can send you the full details."
@@ -1275,7 +1311,11 @@ export function AutomationsManager() {
             </div>
 
             {/* Modal Form Body (Scrollable flex-1) */}
-            <form id="automation-builder-form" onSubmit={handlePublishAutomation} className="p-3.5 sm:p-4 overflow-y-auto space-y-3 sm:space-y-3.5 flex-1 text-xs">
+            <form
+              id="automation-builder-form"
+              onSubmit={handlePublishAutomation}
+              className="p-3.5 sm:p-5 overflow-y-auto overflow-x-hidden space-y-3.5 flex-1 text-xs"
+            >
               {formError && (
                 <div className="rounded-lg border border-destructive/20 bg-destructive/10 p-3 text-destructive flex items-center gap-2">
                   <AlertTriangle className="size-4 shrink-0" />
@@ -1294,9 +1334,9 @@ export function AutomationsManager() {
               {/* PAGE 1: TRIGGER & PUBLIC REPLY (STEP 1)                   */}
               {/* ────────────────────────────────────────────────────────── */}
               {wizardStep === 1 && (
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   {/* Selected Post Compact Banner (No Post ID) */}
-                  <div className="p-2 sm:p-2.5 rounded-lg border border-border bg-muted/20 flex items-center gap-2.5">
+                  <div className="p-2.5 sm:p-3 rounded-lg border border-border bg-muted/20 flex items-center gap-2.5">
                     <div className="size-10 rounded-md bg-black/80 overflow-hidden shrink-0 border border-border">
                       {selectedMediaForBuilder?.thumbnailUrl ? (
                         // eslint-disable-next-line @next/next/no-img-element
@@ -1314,7 +1354,7 @@ export function AutomationsManager() {
                     <div className="flex-1 min-w-0">
                       <p className="font-medium text-foreground truncate">{selectedMediaForBuilder?.caption || "(No caption)"}</p>
                       <div className="flex items-center gap-2 text-[10px] text-muted-foreground mt-0.5">
-                        <span>Target: <strong className="text-foreground">{selectedAccount?.pageName || `@${selectedAccount?.username}`}</strong></span>
+                        <span className="truncate">Target: <strong className="text-foreground">{selectedAccount?.pageName || `@${selectedAccount?.username}`}</strong></span>
                         {selectedMediaForBuilder?.permalink && (
                           <>
                             <span>•</span>
@@ -1322,7 +1362,7 @@ export function AutomationsManager() {
                               href={selectedMediaForBuilder.permalink}
                               target="_blank"
                               rel="noopener noreferrer"
-                              className="text-primary-accent hover:underline inline-flex items-center gap-0.5"
+                              className="text-primary-accent hover:underline inline-flex items-center gap-0.5 shrink-0"
                             >
                               <span>View</span>
                               <ExternalLink className="size-2.5" />
@@ -1334,23 +1374,23 @@ export function AutomationsManager() {
                   </div>
 
                   {/* SECTION 1 — CHOOSE TRIGGER */}
-                  <div className="space-y-2 p-3 rounded-xl border border-border bg-card shadow-2xs">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="flex size-5 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-[10px]">
+                  <div className="space-y-2.5 p-3.5 sm:p-5 rounded-xl border border-border bg-card shadow-2xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-[10px]">
                           1
                         </span>
-                        <h3 className="font-bold text-xs sm:text-sm text-foreground">
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground truncate">
                           Trigger Condition
                         </h3>
                       </div>
-                      <span className="text-[10px] text-muted-foreground">When someone comments</span>
+                      <span className="text-[10px] text-muted-foreground shrink-0">When someone comments</span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2 pt-0.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
                       <div
                         onClick={() => setFormTriggerType("any")}
-                        className={`p-2 rounded-lg border cursor-pointer transition-all ${
+                        className={`p-2.5 rounded-lg border cursor-pointer transition-all ${
                           formTriggerType === "any"
                             ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 ring-1 ring-emerald-500"
                             : "border-border bg-card hover:border-emerald-500/40"
@@ -1362,17 +1402,17 @@ export function AutomationsManager() {
                             type="radio"
                             checked={formTriggerType === "any"}
                             onChange={() => setFormTriggerType("any")}
-                            className="text-emerald-600 focus:ring-emerald-500 size-3"
+                            className="text-emerald-600 focus:ring-emerald-500 size-3.5"
                           />
                         </div>
                         <p className="text-[10px] text-muted-foreground leading-tight">
-                          Replies to all comments
+                          Replies to every comment on this post
                         </p>
                       </div>
 
                       <div
                         onClick={() => setFormTriggerType("keyword")}
-                        className={`p-2 rounded-lg border cursor-pointer transition-all ${
+                        className={`p-2.5 rounded-lg border cursor-pointer transition-all ${
                           formTriggerType === "keyword"
                             ? "border-emerald-500 bg-emerald-50/40 dark:bg-emerald-950/20 ring-1 ring-emerald-500"
                             : "border-border bg-card hover:border-emerald-500/40"
@@ -1384,24 +1424,24 @@ export function AutomationsManager() {
                             type="radio"
                             checked={formTriggerType === "keyword"}
                             onChange={() => setFormTriggerType("keyword")}
-                            className="text-emerald-600 focus:ring-emerald-500 size-3"
+                            className="text-emerald-600 focus:ring-emerald-500 size-3.5"
                           />
                         </div>
                         <p className="text-[10px] text-muted-foreground leading-tight">
-                          Matches buyer keywords
+                          Matches specific buyer keywords
                         </p>
                       </div>
                     </div>
 
                     {formTriggerType === "keyword" && (
-                      <div className="p-2.5 rounded-lg border border-border bg-muted/20 space-y-2 mt-1">
+                      <div className="p-2.5 sm:p-3 rounded-lg border border-border bg-muted/20 space-y-2.5 mt-1">
                         <Input
                           value={formKeywords}
                           onChange={(e) => setFormKeywords(e.target.value)}
                           placeholder="e.g. PRICE, DETAILS, LINK, SEND"
-                          className="text-xs h-8 bg-card"
+                          className="text-xs h-9 bg-card w-full"
                         />
-                        <div className="flex flex-wrap gap-1">
+                        <div className="flex flex-wrap gap-2">
                           {QUICK_KEYWORD_CHIPS.map((chip) => {
                             const isActive = formKeywords
                               .toLowerCase()
@@ -1413,7 +1453,7 @@ export function AutomationsManager() {
                                 key={chip}
                                 type="button"
                                 onClick={() => handleToggleKeywordChip(chip)}
-                                className={`rounded-full px-2 py-0.5 text-[10px] font-bold transition-all border ${
+                                className={`rounded-full px-2.5 py-1 text-[10px] font-bold transition-all border ${
                                   isActive
                                     ? "bg-emerald-600 text-white border-emerald-600 shadow-2xs"
                                     : "bg-card text-foreground border-border hover:border-emerald-500/60 hover:bg-muted/40"
@@ -1424,7 +1464,7 @@ export function AutomationsManager() {
                             );
                           })}
                         </div>
-                        <div className="flex items-center gap-3 pt-0.5 text-[10px] text-muted-foreground">
+                        <div className="flex flex-wrap items-center gap-3 pt-0.5 text-[10px] text-muted-foreground">
                           <span>Match style:</span>
                           <label className="inline-flex items-center gap-1 cursor-pointer text-foreground">
                             <input
@@ -1454,18 +1494,18 @@ export function AutomationsManager() {
                   </div>
 
                   {/* SECTION 2 — PUBLIC COMMENT REPLY */}
-                  <div className="space-y-2 p-3 rounded-xl border border-border bg-card shadow-2xs">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="flex size-5 items-center justify-center rounded-full bg-emerald-600 text-white font-bold text-[10px]">
+                  <div className="space-y-2.5 p-3.5 sm:p-5 rounded-xl border border-border bg-card shadow-2xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white font-bold text-[10px]">
                           2
                         </span>
-                        <h3 className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-1.5">
-                          <MessageSquare className="size-3.5 text-emerald-600" />
-                          Public Comment Reply
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-1.5 truncate">
+                          <MessageSquare className="size-3.5 text-emerald-600 shrink-0" />
+                          <span className="truncate">Public Comment Reply</span>
                         </h3>
                       </div>
-                      <label className="flex items-center gap-1.5 cursor-pointer font-medium text-xs">
+                      <label className="flex items-center gap-1.5 cursor-pointer font-medium text-xs shrink-0">
                         <input
                           type="checkbox"
                           checked={formPublicReplyEnabled}
@@ -1477,32 +1517,42 @@ export function AutomationsManager() {
                     </div>
 
                     {formPublicReplyEnabled ? (
-                      <div className="space-y-2 pt-0.5">
-                        {/* Preset Reply Chips */}
-                        <div className="flex flex-wrap gap-1">
+                      <div className="space-y-2.5 pt-0.5">
+                        {/* Personalized One-Tap Preset Reply Chips */}
+                        <div className="flex flex-wrap gap-2">
                           {PUBLIC_REPLY_PRESETS.map((preset) => (
                             <button
                               key={preset}
                               type="button"
                               onClick={() => handleSetPublicReplyPreset(preset)}
-                              className="rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors border border-border bg-muted/30 text-foreground hover:bg-emerald-50 hover:text-emerald-900 hover:border-emerald-300 dark:hover:bg-emerald-950/40 text-left"
+                              className="rounded-full px-2.5 py-1 text-[10px] sm:text-[11px] font-medium transition-colors border border-border bg-muted/30 text-foreground hover:bg-emerald-50 hover:text-emerald-900 hover:border-emerald-300 dark:hover:bg-emerald-950/40 text-left break-words"
                             >
                               {preset}
                             </button>
                           ))}
                         </div>
 
-                        <div className="space-y-1">
+                        <div className="space-y-1.5">
                           <textarea
+                            ref={publicReplyTextareaRef}
                             rows={2}
                             value={formPublicReplyText}
                             onChange={(e) => setFormPublicReplyText(e.target.value)}
-                            placeholder="e.g. Sent you the details in DM! 📩"
-                            className="w-full rounded-md border border-input bg-card p-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent resize-none"
+                            placeholder="e.g. Hello {name}, sent you the details in DM! 📩"
+                            className="w-full rounded-md border border-input bg-card p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent resize-none"
                             maxLength={300}
                           />
-                          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                            <span className="truncate">Preview: &ldquo;{formPublicReplyText || "..."}&rdquo;</span>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => handleInsertNameTag("reply")}
+                                className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100 transition-colors"
+                              >
+                                + {"{name}"}
+                              </button>
+                              <span>Tap to insert commenter&apos;s name</span>
+                            </div>
                             <span className="shrink-0">{formPublicReplyText.length}/300</span>
                           </div>
                         </div>
@@ -1517,22 +1567,22 @@ export function AutomationsManager() {
               )}
 
               {/* ────────────────────────────────────────────────────────── */}
-              {/* PAGE 2: DIRECT MESSAGE (DM) & ACTIVATE (STEP 2)           */}
+              {/* PAGE 2: DIRECT MESSAGE (DM) & DONE (STEP 2)               */}
               {/* ────────────────────────────────────────────────────────── */}
               {wizardStep === 2 && (
-                <div className="space-y-3">
-                  <div className="space-y-2.5 p-3 rounded-xl border border-border bg-card shadow-2xs">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-1.5">
-                        <span className="flex size-5 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-[10px]">
+                <div className="space-y-3.5">
+                  <div className="space-y-3 p-3.5 sm:p-5 rounded-xl border border-border bg-card shadow-2xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary-accent text-white font-bold text-[10px]">
                           3
                         </span>
-                        <h3 className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-1.5">
-                          <Send className="size-3.5 text-primary-accent" />
-                          Direct Message (DM) & Done
+                        <h3 className="font-bold text-xs sm:text-sm text-foreground flex items-center gap-1.5 truncate">
+                          <Send className="size-3.5 text-primary-accent shrink-0" />
+                          <span className="truncate">Direct Message (DM) & Done</span>
                         </h3>
                       </div>
-                      <label className="flex items-center gap-1.5 cursor-pointer font-medium text-xs">
+                      <label className="flex items-center gap-1.5 cursor-pointer font-medium text-xs shrink-0">
                         <input
                           type="checkbox"
                           checked={formDmEnabled}
@@ -1544,16 +1594,16 @@ export function AutomationsManager() {
                     </div>
 
                     {formDmEnabled ? (
-                      <div className="space-y-2.5 pt-0.5">
-                        {/* Only 1 Starter Preset (single page simplicity) */}
-                        <div className="flex items-center justify-between text-[11px]">
+                      <div className="space-y-3 pt-0.5">
+                        {/* Single Starter Preset */}
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
                           <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">
                             Recommended Lead Gate Preset:
                           </span>
                           <button
                             type="button"
                             onClick={() => handleSetDmPreset(DM_STARTER_PRESETS[0])}
-                            className="text-[10px] text-primary-accent hover:underline font-semibold inline-flex items-center gap-1"
+                            className="text-[10px] text-primary-accent hover:underline font-semibold inline-flex items-center gap-1 shrink-0"
                           >
                             <Sparkles className="size-3" />
                             Apply Preset
@@ -1562,47 +1612,39 @@ export function AutomationsManager() {
 
                         <div
                           onClick={() => handleSetDmPreset(DM_STARTER_PRESETS[0])}
-                          className="p-2 rounded-lg border border-primary-accent/30 bg-primary-accent/5 hover:bg-primary-accent/10 transition-colors cursor-pointer text-[11px] flex items-center justify-between gap-2"
+                          className="p-2.5 rounded-lg border border-primary-accent/30 bg-primary-accent/5 hover:bg-primary-accent/10 transition-colors cursor-pointer text-[11px] flex items-center justify-between gap-2"
                         >
-                          <p className="text-foreground line-clamp-1 italic text-[11px]">
+                          <p className="text-foreground line-clamp-2 italic text-[11px] min-w-0">
                             &ldquo;{DM_STARTER_PRESETS[0]}&rdquo;
                           </p>
-                          <span className="shrink-0 text-[10px] font-bold text-primary-accent px-1.5 py-0.5 rounded bg-primary-accent/10">
+                          <span className="shrink-0 text-[10px] font-bold text-primary-accent px-2 py-0.5 rounded bg-primary-accent/10">
                             Apply
                           </span>
                         </div>
 
-                        {/* DM Textarea */}
-                        <div className="space-y-1">
+                        {/* Clean DM Message Editor (No Preview Card) */}
+                        <div className="space-y-1.5">
                           <textarea
-                            rows={2}
+                            ref={dmTextareaRef}
+                            rows={3}
                             value={formDmText}
                             onChange={(e) => setFormDmText(e.target.value)}
-                            placeholder="e.g. Hi! Thanks for reaching out. Please reply with your phone number..."
-                            className="w-full rounded-md border border-input bg-card p-2 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent resize-none"
+                            placeholder="e.g. Hi {name}! Thanks for reaching out. Please reply with your phone number..."
+                            className="w-full rounded-md border border-input bg-card p-2.5 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-primary-accent resize-none"
                             maxLength={1000}
                           />
-                          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                            <span>Private DM to Commenter</span>
-                            <span>{formDmText.length}/1000</span>
-                          </div>
-                        </div>
-
-                        {/* Compact Chat Preview Bubble */}
-                        <div className="p-2.5 rounded-lg bg-muted/30 border border-border space-y-1">
-                          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
-                            <span className="flex items-center gap-1 font-medium">
-                              {isFacebookAccount ? <Facebook className="size-3 text-[#1877F2]" /> : <Instagram className="size-3 text-primary-accent" />}
-                              DM Preview
-                            </span>
-                            <span className="text-[9px]">Requires phone # to qualify</span>
-                          </div>
-                          <div
-                            className={`rounded-xl rounded-tl-xs p-2 text-[11px] leading-relaxed shadow-2xs text-white max-w-sm ${
-                              isFacebookAccount ? "bg-[#1877F2]" : "bg-primary-accent"
-                            }`}
-                          >
-                            {formDmText || "..."}
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => handleInsertNameTag("dm")}
+                                className="inline-flex items-center gap-1 rounded-md border border-primary-accent/30 bg-primary-accent/5 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary-accent hover:bg-primary-accent/10 transition-colors"
+                              >
+                                + {"{name}"}
+                              </button>
+                              <span>Requires phone # to qualify lead</span>
+                            </div>
+                            <span className="shrink-0">{formDmText.length}/1000</span>
                           </div>
                         </div>
                       </div>
@@ -1616,16 +1658,16 @@ export function AutomationsManager() {
               )}
             </form>
 
-            {/* Pinned Action Footer — Always visible on screen, never scrolls out of view */}
-            <div className="shrink-0 border-t border-border bg-muted/30 px-3.5 py-2.5 sm:px-5 sm:py-3 flex items-center justify-between gap-2.5">
+            {/* Pinned Action Footer — Full-width & thumb-friendly Done button on mobile */}
+            <div className="shrink-0 border-t border-border bg-muted/30 px-3.5 py-3 sm:px-5 sm:py-3">
               {wizardStep === 1 ? (
-                <>
+                <div className="flex items-center justify-between gap-2.5">
                   <Button
                     variant="ghost"
                     size="sm"
                     type="button"
                     onClick={handleCloseBuilder}
-                    className="h-9 text-xs text-muted-foreground hover:text-foreground"
+                    className="h-10 sm:h-9 text-xs text-muted-foreground hover:text-foreground"
                   >
                     Cancel
                   </Button>
@@ -1633,20 +1675,20 @@ export function AutomationsManager() {
                     type="button"
                     size="sm"
                     onClick={handleNextStep1}
-                    className="bg-primary-accent hover:bg-primary-accent/90 text-white h-9 px-4 font-semibold text-xs shadow-xs"
+                    className="bg-primary-accent hover:bg-primary-accent/90 text-white h-10 sm:h-9 px-5 font-semibold text-xs shadow-xs"
                   >
                     <span>Next: Direct Message</span>
                     <ArrowRight className="size-3.5 ml-1" />
                   </Button>
-                </>
+                </div>
               ) : (
-                <>
+                <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
                   <Button
                     variant="outline"
                     size="sm"
                     type="button"
                     onClick={() => setWizardStep(1)}
-                    className="h-9 px-3.5 text-xs font-semibold"
+                    className="w-full sm:w-auto min-h-[40px] sm:min-h-[38px] px-4 text-xs font-semibold"
                   >
                     <ChevronLeft className="size-3.5 mr-1" />
                     <span>Back</span>
@@ -1656,21 +1698,21 @@ export function AutomationsManager() {
                     form="automation-builder-form"
                     size="sm"
                     disabled={submitting}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white h-9 px-5 font-bold shadow-xs text-xs"
+                    className="w-full sm:w-auto min-h-[44px] sm:min-h-[38px] bg-emerald-600 hover:bg-emerald-700 text-white px-6 font-bold shadow-xs text-sm sm:text-xs"
                   >
                     {submitting ? (
                       <>
-                        <Loader2 className="size-3.5 animate-spin mr-1.5" />
+                        <Loader2 className="size-4 animate-spin mr-1.5" />
                         <span>Saving...</span>
                       </>
                     ) : (
                       <>
                         <Check className="size-4 mr-1.5" />
-                        <span>{editingAutomation ? "Save Changes" : "Save Automation & Activate"}</span>
+                        <span>Done</span>
                       </>
                     )}
                   </Button>
-                </>
+                </div>
               )}
             </div>
           </div>

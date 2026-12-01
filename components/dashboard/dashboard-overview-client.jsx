@@ -68,7 +68,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
   const [autoName, setAutoName] = React.useState("");
   const [triggerType, setTriggerType] = React.useState("any"); // 'any' | 'keyword'
   const [keywords, setKeywords] = React.useState("");
-  const [publicReply, setPublicReply] = React.useState("Thanks for your comment! Check your direct messages.");
+  const [publicReply, setPublicReply] = React.useState("Hello {name}, sent you the details in DM! 📩");
   const [dmMessage, setDmMessage] = React.useState("Hi! Thanks for reaching out. Please reply with your phone number to receive the full details.");
   const [savingAuto, setSavingAuto] = React.useState(false);
   const [autoSaveError, setAutoSaveError] = React.useState(null);
@@ -969,10 +969,24 @@ export function DashboardOverviewClient({ initialOverviewData }) {
                 <Input
                   value={publicReply}
                   onChange={(e) => setPublicReply(e.target.value)}
-                  placeholder="e.g. Thanks for commenting! Check your DM."
+                  placeholder="e.g. Hello {name}, sent you the details in DM! 📩"
                   required
                   className="text-xs"
                 />
+                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setPublicReply((prev) =>
+                        prev.includes("{name}") ? prev : prev ? `${prev.trimEnd()} {name}` : "Hello {name}, "
+                      )
+                    }
+                    className="inline-flex items-center rounded border border-emerald-500/40 bg-emerald-50/70 dark:bg-emerald-950/30 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100"
+                  >
+                    + {"{name}"}
+                  </button>
+                  <span>Inserts commenter&apos;s name automatically</span>
+                </div>
               </div>
 
               {/* Private DM Message */}

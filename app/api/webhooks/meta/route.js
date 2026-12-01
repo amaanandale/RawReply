@@ -54,6 +54,7 @@ export async function GET(req) {
  * and live execution of active comment-to-DM automations.
  */
 export async function POST(req) {
+  const webhookReceivedAt = Date.now();
   const signatureHeader = req.headers.get("x-hub-signature-256");
   const appSecret = process.env.META_APP_SECRET;
 
@@ -154,7 +155,10 @@ export async function POST(req) {
           postId: event.data?.postId,
           text: event.data?.text,
           commenterId: event.data?.from?.id,
-          commenterUsername: event.data?.from?.username || event.data?.from?.name,
+          commenterName: event.data?.from?.rawName || null,
+          commenterUsername: event.data?.from?.rawUsername || event.data?.from?.username || event.data?.from?.name,
+          commentCreatedAt: event.data?.createdAt || event.timestamp,
+          webhookReceivedAt,
           accountId: event.accountId,
           platform: event.platform || (event.type.startsWith("facebook") ? "facebook" : "instagram"),
         });
