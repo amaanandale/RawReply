@@ -5,8 +5,8 @@ import { logSystemError, ERROR_CATEGORIES, ERROR_SEVERITIES } from "@/lib/monito
 import { processIncomingComment, processIncomingMessage } from "@/lib/meta/automation-runner";
 import { checkAndMarkHotDedup } from "@/lib/meta/runtime-cache";
 
-// Co-locate with Neon PostgreSQL region (us-east-2 -> cle1) to eliminate cross-region DB hops
-export const preferredRegion = "cle1";
+// Co-locate directly with Meta Graph API US-East edge (iad1) for minimal DM latency on 0ms cache hits
+export const preferredRegion = "iad1";
 export const maxDuration = 30;
 
 /**

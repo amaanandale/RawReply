@@ -112,7 +112,7 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
 [User Comments on IG Post / Reel or FB Page Post]
                │
                ▼
-   [Meta Webhook Delivery] (Vercel cle1 co-located with Neon us-east-2)
+   [Meta Webhook Delivery] (Vercel iad1 co-located with Meta US-East edge)
    POST /api/webhooks/instagram (or /api/webhooks/meta)
    GET  /api/webhooks/meta?ping=1  (2-minute keep-warm cron)
                │
@@ -242,8 +242,8 @@ app/
     integrations/                   → Integration statuses & Microsoft workbooks/worksheets
     leads/                          → Qualified leads listing & Excel/CSV export
     webhooks/
-      instagram/route.js            → Real-time Instagram comment & message webhook (cle1)
-      meta/route.js                 → Meta Graph API feed, comments, & ping webhook (cle1)
+      instagram/route.js            → Real-time Instagram comment & message webhook (iad1)
+      meta/route.js                 → Meta Graph API feed, comments, & ping webhook (iad1)
 components/
   dashboard/                        → Client components for dashboard views
     accounts-client.jsx             → Dual popup login buttons, slot limits, guide
