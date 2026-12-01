@@ -31,6 +31,7 @@ import {
   SlidersHorizontal,
   ChevronDown,
   Play,
+  ShieldCheck,
 } from "lucide-react";
 import { Instagram, Facebook } from "@/components/shared/icons";
 import { Button } from "@/components/ui/button";
@@ -111,6 +112,7 @@ export function AutomationsManager() {
   const [formDmText, setFormDmText] = React.useState(
     "Hi! Thanks for your comment. Please reply with your mobile phone number so our team can send you the full details."
   );
+  const [formAntiSpamProtection, setFormAntiSpamProtection] = React.useState(true);
   const publicReplyTextareaRef = React.useRef(null);
   const dmTextareaRef = React.useRef(null);
   const [submitting, setSubmitting] = React.useState(false);
@@ -378,6 +380,7 @@ export function AutomationsManager() {
     setFormDmText(
       "Hi! Thanks for reaching out. Please reply with your mobile phone number so our team can send you the full details."
     );
+    setFormAntiSpamProtection(true);
     setFormError(null);
     setFormSuccess(null);
     setWizardStep(1);
@@ -418,6 +421,7 @@ export function AutomationsManager() {
     setFormPublicReplyText(auto.publicReplyText || auto.public_reply_text || "");
     setFormDmEnabled(Boolean(auto.dmEnabled ?? auto.dm_enabled));
     setFormDmText(auto.dmMessageText || auto.dm_message_text || auto.dm_text || "");
+    setFormAntiSpamProtection((auto.antiSpamProtection ?? auto.anti_spam_protection) !== false);
     setFormError(null);
     setFormSuccess(null);
     setWizardStep(1);
@@ -478,6 +482,7 @@ export function AutomationsManager() {
         publicReplyText: formPublicReplyText,
         dmEnabled: formDmEnabled,
         dmMessageText: formDmText,
+        antiSpamProtection: formAntiSpamProtection,
       };
 
       let res;
@@ -1680,6 +1685,27 @@ export function AutomationsManager() {
                             <span className="shrink-0">{formDmText.length}/1000</span>
                           </div>
                         </div>
+
+                        {/* Anti-Spam Inbox Protection Toggle */}
+                        <label className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-950/20 p-2.5 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={formAntiSpamProtection}
+                            onChange={(e) => setFormAntiSpamProtection(e.target.checked)}
+                            className="mt-0.5 rounded size-3.5 text-emerald-600 focus:ring-emerald-500 shrink-0"
+                          />
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <ShieldCheck className="size-3.5 text-emerald-600 shrink-0" />
+                              <span className="text-[11px] font-bold text-foreground">
+                                Anti-Spam Inbox Protection (Recommended)
+                              </span>
+                            </div>
+                            <p className="text-[10px] text-muted-foreground leading-snug">
+                              Keeps links out of Instagram Hidden Requests by sending a quick greeting button first, then delivering your link button after tap.
+                            </p>
+                          </div>
+                        </label>
                       </div>
                     ) : (
                       <div className="rounded-lg border border-dashed border-border bg-muted/20 p-3 text-center text-xs text-muted-foreground">

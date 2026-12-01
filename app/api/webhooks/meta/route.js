@@ -1,15 +1,28 @@
-import { NextResponse } from "next/server";
+import { NextResponse, after } from "next/server";
 import { verifyWebhookSignature, normalizeWebhookEvents } from "@/lib/meta/webhooks";
 import { durableEventStore } from "@/lib/events/durable-store";
 import { logSystemError, ERROR_CATEGORIES, ERROR_SEVERITIES } from "@/lib/monitoring/error-logger";
 import { processIncomingComment, processIncomingMessage } from "@/lib/meta/automation-runner";
+import { checkAndMarkHotDedup } from "@/lib/meta/runtime-cache";
+
+// Co-locate with Neon PostgreSQL region (us-east-2 -> cle1) to eliminate cross-region DB hops
+export const preferredRegion = "cle1";
+export const maxDuration = 10;
 
 /**
  * GET /api/webhooks/meta
- * Official Meta Webhook verification handshake.
+ * Keep-warm ping endpoint (?ping=1) & official Meta Webhook verification handshake.
  */
 export async function GET(req) {
   const { searchParams } = new URL(req.url);
+
+  if (searchParams.get("ping") === "1") {
+    return new Response("OK", {
+      status: 200,
+      headers: { "Content-Type": "text/plain", "Cache-Control": "no-store" },
+    });
+  }
+
   const mode = searchParams.get("hub.mode");
   const token = searchParams.get("hub.verify_token");
   const challenge = searchParams.get("hub.challenge");
@@ -120,34 +133,14 @@ export async function POST(req) {
 
   // Normalize incoming event entries
   const events = normalizeWebhookEvents(payload);
+  const scheduleAfter = (fn) => after(fn);
 
-  // Durably accept and process each event
+  // Execute high-speed parallel replies first, defer durable webhook DB persistence into after()
   for (const event of events) {
-    let ingestResult = null;
-    try {
-      ingestResult = await durableEventStore.ingestEvent(event);
-    } catch (ingestErr) {
-      console.error(
-        JSON.stringify({
-          level: "error",
-          service: "MetaWebhook",
-          action: "durable_ingest_failure",
-          error: ingestErr.message,
-          eventId: event.id,
-        })
-      );
-      return NextResponse.json(
-        { error: "Failed to durably store webhook event" },
-        { status: 500 }
-      );
-    }
-
-    // Skip processing if this event was already ingested and deduplicated
-    if (ingestResult?.duplicate) {
+    if (checkAndMarkHotDedup(event.dedupKey)) {
       continue;
     }
 
-    // Process event downstream
     try {
       if (event.type === "instagram_comment" || event.type === "facebook_comment") {
         await processIncomingComment({
@@ -161,6 +154,7 @@ export async function POST(req) {
           webhookReceivedAt,
           accountId: event.accountId,
           platform: event.platform || (event.type.startsWith("facebook") ? "facebook" : "instagram"),
+          scheduleAfter,
         });
       } else if (event.type === "instagram_message" || event.type === "facebook_message") {
         await processIncomingMessage({
@@ -168,12 +162,12 @@ export async function POST(req) {
           senderId: event.data?.senderId,
           recipientId: event.data?.recipientId,
           text: event.data?.text,
+          quickReply: event.data?.quickReply || null,
           accountId: event.accountId,
           platform: event.platform || (event.type.startsWith("facebook") ? "facebook" : "instagram"),
+          scheduleAfter,
         });
       }
-
-      await durableEventStore.markProcessed(event.id);
     } catch (processErr) {
       console.error(
         JSON.stringify({
@@ -185,8 +179,20 @@ export async function POST(req) {
         })
       );
     }
+
+    // Persist durable webhook audit & mark processed strictly post-response
+    after(async () => {
+      try {
+        const ingestResult = await durableEventStore.ingestEvent(event);
+        if (!ingestResult?.duplicate) {
+          await durableEventStore.markProcessed(event.id);
+        }
+      } catch (ingestErr) {
+        console.warn("[MetaWebhook] Post-response durable event write note:", ingestErr.message);
+      }
+    });
   }
 
-  // Fast 200 acknowledgement as required by Meta webhook SLA (< 5s)
+  // Fast 200 acknowledgement as required by Meta webhook SLA
   return new Response("EVENT_RECEIVED", { status: 200 });
 }

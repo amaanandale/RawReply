@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { accountStore } from "@/lib/storage/account-store";
+import { invalidateAutomationCache } from "@/lib/meta/runtime-cache";
 
 export async function GET(req) {
   const session = await getCurrentSession(req);
@@ -57,6 +58,7 @@ export async function GET(req) {
         publicReplyText: a.public_reply_text,
         dmEnabled: Boolean(a.dm_enabled),
         dmMessageText: a.dm_message_text,
+        antiSpamProtection: a.anti_spam_protection !== false,
         status: a.status || "active",
         executionCount: a.execution_count || 0,
         lastExecutedAt: a.last_executed_at || null,
@@ -109,6 +111,7 @@ export async function POST(req) {
       publicReplyText = null,
       dmEnabled = true,
       dmMessageText = null,
+      antiSpamProtection = true,
     } = body;
 
     const targetAccountId = accountId || instagramAccountId;
@@ -200,8 +203,11 @@ export async function POST(req) {
       publicReplyText: publicReplyEnabled ? publicReplyText.trim() : null,
       dmEnabled: Boolean(dmEnabled),
       dmMessageText: dmEnabled ? dmMessageText.trim() : null,
+      antiSpamProtection: antiSpamProtection !== false,
       status: "active",
     });
+
+    invalidateAutomationCache(organizationId, account.id);
 
     return NextResponse.json({
       success: true,

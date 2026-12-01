@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { accountStore } from "@/lib/storage/account-store";
+import { invalidateAutomationCache } from "@/lib/meta/runtime-cache";
 
 export async function GET(req, { params }) {
   const session = await getCurrentSession(req);
@@ -64,6 +65,7 @@ export async function GET(req, { params }) {
         publicReplyText: automation.public_reply_text,
         dmEnabled: Boolean(automation.dm_enabled),
         dmMessageText: automation.dm_message_text,
+        antiSpamProtection: automation.anti_spam_protection !== false,
         status: automation.status || "active",
         executionCount: automation.execution_count || 0,
         lastExecutedAt: automation.last_executed_at || null,
@@ -108,6 +110,7 @@ export async function PATCH(req, { params }) {
     if (body.publicReplyText !== undefined) updates.public_reply_text = String(body.publicReplyText).trim();
     if (body.dmEnabled !== undefined) updates.dm_enabled = Boolean(body.dmEnabled);
     if (body.dmMessageText !== undefined) updates.dm_message_text = String(body.dmMessageText).trim();
+    if (body.antiSpamProtection !== undefined) updates.anti_spam_protection = Boolean(body.antiSpamProtection);
     if (body.triggerType !== undefined) updates.trigger_type = body.triggerType;
     if (body.keywordMatchType !== undefined) updates.keyword_match_type = body.keywordMatchType;
 
@@ -118,6 +121,10 @@ export async function PATCH(req, { params }) {
     }
 
     const updated = await db.updateAutomation(id, updates);
+    invalidateAutomationCache(
+      existing.organization_id,
+      existing.account_id || existing.instagram_account_id
+    );
 
     return NextResponse.json({
       success: true,
@@ -152,6 +159,10 @@ export async function DELETE(req, { params }) {
     }
 
     await db.deleteAutomation(id);
+    invalidateAutomationCache(
+      existing.organization_id,
+      existing.account_id || existing.instagram_account_id
+    );
 
     return NextResponse.json({
       success: true,
