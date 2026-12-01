@@ -156,13 +156,18 @@ export async function POST(req) {
           platform: event.platform || (event.type.startsWith("facebook") ? "facebook" : "instagram"),
           scheduleAfter,
         });
-      } else if (event.type === "instagram_message" || event.type === "facebook_message") {
+      } else if (
+        event.type === "instagram_message" ||
+        event.type === "facebook_message" ||
+        event.type === "instagram_postback"
+      ) {
         await processIncomingMessage({
           mid: event.data?.mid,
           senderId: event.data?.senderId,
           recipientId: event.data?.recipientId,
           text: event.data?.text,
           quickReply: event.data?.quickReply || null,
+          postbackPayload: event.data?.payload || null,
           accountId: event.accountId,
           platform: event.platform || (event.type.startsWith("facebook") ? "facebook" : "instagram"),
           scheduleAfter,

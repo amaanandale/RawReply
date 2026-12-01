@@ -109,46 +109,49 @@ RawReply connects social accounts via Meta's official OAuth dialog (`https://www
 ## Real-Time Webhook Pipeline & Automation Engine
 
 ```
-[User Comments on IG Post / Reel]
+[User Comments on IG Post / Reel or FB Page Post]
                │
                ▼
-   [Meta Webhook Delivery]
+   [Meta Webhook Delivery] (Vercel cle1 co-located with Neon us-east-2)
    POST /api/webhooks/instagram (or /api/webhooks/meta)
+   GET  /api/webhooks/meta?ping=1  (2-minute keep-warm cron)
                │
-               ├─► HMAC-SHA256 signature verification (X-Hub-Signature-256)
-               ├─► Durable deduplication in `webhook_events` (dedup_key = comment_id)
-               │   └─► If already processed, return 200 OK immediately
+               ├─► Constant-time HMAC-SHA256 verification (X-Hub-Signature-256)
+               ├─► Echo-loop guard & 5-minute in-memory TTL dedup (comment_id / mid)
                ▼
-   [Payload Parser & Normalizer]
-   Extracts comment_id, post_id, text, commenter_id, username
-   Matches exact active account across `id`, `instagram_business_id`, `instagram_user_id`, `page_id`, and `facebook_page_id`
-   Ignores self-comments (commenter_id === account_id)
+   [0ms Hot Cache & Neon HTTP JOIN] (`lib/meta/runtime-cache.js` + `@neondatabase/serverless`)
+   Resolves { account, decryptedToken, automations } in 0ms on cache hit (5m TTL),
+   invalidated coherently on any /api/automations/* or /api/accounts/* mutation.
+   Supports both `{name}` / `{username}` interpolation cleanly from payload.
+               │
+               ├─► Hourly Private-Reply Burst Counter >= 700/hr?
+               │   └─► YES: Enqueue into `webhook_queue` (`status = 'pending'`) & return 200 OK
+               ▼
+   [Concurrent Dispatch + Safe Inbox 2-Step Flow] (`Promise.allSettled`)
+   1. Public Comment Reply:
+      metaFetch(`/${commentId}/replies`) -> prefix-routed IG* / EAA* host (4.5s timeout)
+   2. Private DM:
+      - If Safe Inbox Mode (`safe_inbox_mode ?? anti_spam_protection ?? true`) & DM contains URL:
+        Step 1: Send rotated conversational opener + Quick Reply (`RAWREPLY_SEND_LINK:<id>`)
+                (automatically falls back to plain-text "Reply 'YES'" opener if rejected)
+        Step 2: On Quick Reply tap OR affirmative reply ("yes"/"send"/"link"), deliver full
+                DM + `web_url` link button into Primary Inbox
+      - If no URL (or Safe Inbox Mode off): send direct Private Reply (`recipient: { comment_id }`)
+      - On Meta rate limit (4, 17, 32, 613, 80002): spill cleanly into `webhook_queue`
                │
                ▼
-   [Active Automation Matcher]
-   Queries Neon `automations` by organization_id & instagram_account_id
-   Matches post_id (supports exact ID and `med_` prefixed ID)
-   Checks trigger type:
-     - 'any': triggers on all valid comments
-     - 'keyword': checks case-insensitive comma-separated keywords
-               │
-               ▼
-   [Automation Execution & Token Decryption]
-   1. Records comment in `comments` table
-   2. Decrypts exact matched account's AES-256-GCM access tokens
-   3. If public reply enabled:
-      POST https://graph.facebook.com/v21.0/{comment_id}/replies
-      body: { message: publicReplyText, access_token: exactAccountToken }
-   4. If private DM enabled:
-      POST https://graph.facebook.com/v21.0/me/messages (with fallback to /{targetId}/messages)
-      body: { recipient: { comment_id: comment_id }, message: { text: dmText } }
-   5. Records execution status in `automation_executions` and `automation_logs`
-   6. Logs any Graph API errors to `system_errors` and `automation_logs`
+   [Post-Response Isolated Logging] (`after()` / `try-catch`)
+   0ms hot-path overhead: persists `webhook_events`, `comments`, `automation_executions`,
+   `automation_logs` (with granular timing & error codes), `system_errors`, and `captured_leads`.
+
+[Fair Bulkhead Queue Drain] (`GET /api/cron/drain-queue` via `* * * * *` cron)
+Claims up to 11 items per `instagram_account_id` per minute (`FOR UPDATE SKIP LOCKED`),
+expires items > 6d 23h old (`'expired'`), and retries transient errors up to 3 attempts.
 ```
 
 ### Automation Execution Logging & Diagnostics
-- **`automation_executions` & `automation_logs`**: Logs every trigger execution with `platform` (`instagram`, `facebook_page`), `account_username`, `automation_name`, `trigger_type` (`comment`, `dm`), `status` (`success`, `partial_error`, `failed`), `step_failed` (`webhook_lookup`, `comment_reply`, `private_dm`, `token_expired`), `error_code`, `error_message` (verbatim Meta Graph API error), and execution duration.
-- **Dashboard Automation & Error Logs Section (`components/dashboard/automation-logs-section.jsx`)**: Real-time diagnostic viewer on `/dashboard` and `/dashboard/activity` featuring Platform filter pills (All, Instagram, Facebook Page), Status filter pills (All, Errors Only, Delivered), and human-readable badges (Messaging Window Closed, Token Expired, Missing Permission, Action Blocked).
+- **`automation_executions`, `automation_logs`, & `webhook_queue`**: Schema managed via additive migrations `011`–`014` (`014_hybrid_queue_and_safe_inbox.sql`). `automation_logs` tracks `platform` (`instagram`, `facebook_page`), `account_username`, `automation_name`, `trigger_type`, `status` (`success`, `partial_error`, `failed`, `queued`), `step_failed`, `error_code` (normalized Meta codes `190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, `1772111` with remediation hints), `meta_delivery_lag_ms`, `db_lookup_ms`, `public_reply_ms`, `private_dm_ms`, and `total_processing_ms`.
+- **Dashboard Automation & Error Logs Section (`components/dashboard/automation-logs-section.jsx`)**: Real-time diagnostic viewer on `/dashboard` and `/dashboard/activity` featuring Platform filter pills, Status filter pills, and human-readable remediation badges.
 - **Test Simulator (`/api/automations/test-simulate`)**: Diagnostic API allowing users to test trigger keyword matching, comment reply formatting, and DM payload construction directly in the UI without waiting for live Meta events.
 
 ---
@@ -221,18 +224,21 @@ app/
       meta/callback/route.js        → Meta OAuth callback (popup postMessage & localStorage return)
       meta/data-deletion/route.js   → Meta user data deletion callback
       microsoft/                    → Microsoft OAuth authorize & callback
-    automations/                    → CRUD automations & /test-simulate endpoint
+    automations/                    → CRUD automations, /logs, & /test-simulate endpoint
+    cron/
+      drain-queue/route.js          → Fair bulkhead worker draining webhook_queue (* * * * *)
     dashboard/overview/route.js     → Overview metrics & primary account state
     instagram/media/route.js        → Cached media lookup & on-demand sync
     integrations/                   → Integration statuses & Microsoft workbooks/worksheets
     leads/                          → Qualified leads listing & Excel/CSV export
     webhooks/
-      instagram/route.js            → Real-time Instagram comment & message webhook
-      meta/route.js                 → Meta Graph API feed & comments webhook
+      instagram/route.js            → Real-time Instagram comment & message webhook (cle1)
+      meta/route.js                 → Meta Graph API feed, comments, & ping webhook (cle1)
 components/
   dashboard/                        → Client components for dashboard views
     accounts-client.jsx             → Dual popup login buttons, slot limits, guide
-    automations-manager.jsx         → Automation cards, edit modal, test trigger modal
+    automation-logs-section.jsx     → Real-time latency & Meta Graph error diagnostics
+    automations-manager.jsx         → Automation cards, Safe Inbox toggle, modal
     dashboard-overview-client.jsx   → Overview metrics, checklist, media grid, popup OAuth
     integrations-client.jsx         → Integration connection cards
     leads-client.jsx                → Qualified leads cards, filters, and export
@@ -243,9 +249,12 @@ components/
 lib/
   auth/                             → JWT tokens, cookies, passwords, permissions, sessions
   crypto/                           → AES-256-GCM encryption & decryption
-  db/                               → Neon PostgreSQL client (`lib/db/client.js`) & SQL migrations
+  db/                               → Neon PostgreSQL client (`lib/db/client.js`) & migrations 001–014
   events/                           → Durable webhook event deduplication store
-  meta/                             → Meta Graph API client, Unified Login OAuth state, automation runner
+  meta/                             → Centralized Graph client (`client.js`, 4.5s timeout, prefix routing),
+                                      normalizer & rolling burst tracker (`webhooks.js`),
+                                      5m hot cache & Safe Inbox tracker (`runtime-cache.js`),
+                                      sub-1s automation runner (`automation-runner.js`)
   monitoring/                       → Structured error logger (`system_errors`) & login tracker
   storage/                          → Account store, lead store, integration store
   validations/                      → Zod schemas for auth, phone numbers, and automations

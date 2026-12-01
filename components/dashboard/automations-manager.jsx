@@ -421,7 +421,9 @@ export function AutomationsManager() {
     setFormPublicReplyText(auto.publicReplyText || auto.public_reply_text || "");
     setFormDmEnabled(Boolean(auto.dmEnabled ?? auto.dm_enabled));
     setFormDmText(auto.dmMessageText || auto.dm_message_text || auto.dm_text || "");
-    setFormAntiSpamProtection((auto.antiSpamProtection ?? auto.anti_spam_protection) !== false);
+    setFormAntiSpamProtection(
+      (auto.safeInboxMode ?? auto.safe_inbox_mode ?? auto.antiSpamProtection ?? auto.anti_spam_protection) !== false
+    );
     setFormError(null);
     setFormSuccess(null);
     setWizardStep(1);
@@ -483,6 +485,7 @@ export function AutomationsManager() {
         dmEnabled: formDmEnabled,
         dmMessageText: formDmText,
         antiSpamProtection: formAntiSpamProtection,
+        safeInboxMode: formAntiSpamProtection,
       };
 
       let res;
@@ -1686,7 +1689,7 @@ export function AutomationsManager() {
                           </div>
                         </div>
 
-                        {/* Anti-Spam Inbox Protection Toggle */}
+                        {/* Safe Inbox Mode (Anti-Spam) Toggle */}
                         <label className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-50/60 dark:bg-emerald-950/20 p-2.5 cursor-pointer select-none">
                           <input
                             type="checkbox"
@@ -1698,11 +1701,11 @@ export function AutomationsManager() {
                             <div className="flex items-center gap-1.5 flex-wrap">
                               <ShieldCheck className="size-3.5 text-emerald-600 shrink-0" />
                               <span className="text-[11px] font-bold text-foreground">
-                                Anti-Spam Inbox Protection (Recommended)
+                                Safe Inbox Mode (Recommended)
                               </span>
                             </div>
                             <p className="text-[10px] text-muted-foreground leading-snug">
-                              Keeps links out of Instagram Hidden Requests by sending a quick greeting button first, then delivering your link button after tap.
+                              Keeps links out of Instagram Hidden Requests by sending a quick greeting button first, then delivering your link into Primary Inbox after tap or reply.
                             </p>
                           </div>
                         </label>

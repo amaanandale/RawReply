@@ -65,7 +65,8 @@ export async function GET(req, { params }) {
         publicReplyText: automation.public_reply_text,
         dmEnabled: Boolean(automation.dm_enabled),
         dmMessageText: automation.dm_message_text,
-        antiSpamProtection: automation.anti_spam_protection !== false,
+        antiSpamProtection: (automation.safe_inbox_mode ?? automation.anti_spam_protection ?? true) !== false,
+        safeInboxMode: (automation.safe_inbox_mode ?? automation.anti_spam_protection ?? true) !== false,
         status: automation.status || "active",
         executionCount: automation.execution_count || 0,
         lastExecutedAt: automation.last_executed_at || null,
@@ -110,7 +111,11 @@ export async function PATCH(req, { params }) {
     if (body.publicReplyText !== undefined) updates.public_reply_text = String(body.publicReplyText).trim();
     if (body.dmEnabled !== undefined) updates.dm_enabled = Boolean(body.dmEnabled);
     if (body.dmMessageText !== undefined) updates.dm_message_text = String(body.dmMessageText).trim();
-    if (body.antiSpamProtection !== undefined) updates.anti_spam_protection = Boolean(body.antiSpamProtection);
+    if (body.safeInboxMode !== undefined || body.antiSpamProtection !== undefined) {
+      const enabled = Boolean(body.safeInboxMode ?? body.antiSpamProtection);
+      updates.safe_inbox_mode = enabled;
+      updates.anti_spam_protection = enabled;
+    }
     if (body.triggerType !== undefined) updates.trigger_type = body.triggerType;
     if (body.keywordMatchType !== undefined) updates.keyword_match_type = body.keywordMatchType;
 

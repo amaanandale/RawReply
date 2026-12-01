@@ -71,6 +71,30 @@ export function getErrorBadgeInfo(errorCode, errorMessage, stepFailed) {
     };
   }
 
+  if (
+    code === "4" ||
+    code === "17" ||
+    code === "32" ||
+    code === "613" ||
+    code === "80002" ||
+    code === "burst_spillover" ||
+    msg.includes("rate limit")
+  ) {
+    return {
+      label: code === "burst_spillover" ? "Queued (Burst Protection)" : "Rate Limit Queued",
+      variant: "warning",
+      hint: "Queued cleanly in webhook_queue and auto-retried within Meta's hourly limits",
+    };
+  }
+
+  if (code === "1772111") {
+    return {
+      label: "Private Reply Restricted",
+      variant: "secondary",
+      hint: "Meta blocked Private Reply for this comment (user privacy settings or duplicate reply)",
+    };
+  }
+
   if (code === "368" || msg.includes("temporarily blocked") || msg.includes("spam")) {
     return {
       label: "Action Blocked by Meta",

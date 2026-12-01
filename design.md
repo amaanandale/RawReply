@@ -256,6 +256,40 @@ erDiagram
         string public_reply_text
         boolean dm_enabled
         string dm_message_text
+        boolean anti_spam_protection "Synced with safe_inbox_mode (default true)"
+        boolean safe_inbox_mode "2-step opener -> link delivery (default true)"
+        timestamp created_at
+    }
+
+    automation_logs {
+        string id PK
+        string organization_id FK
+        string automation_id FK
+        string platform
+        string trigger_type "comment | dm"
+        string status "success | partial_error | failed | queued"
+        string step_failed
+        string error_code
+        int meta_delivery_lag_ms
+        int db_lookup_ms
+        int public_reply_ms
+        int private_dm_ms
+        int total_processing_ms
+        jsonb details
+        timestamp created_at
+    }
+
+    webhook_queue {
+        uuid id PK
+        string organization_id FK "VARCHAR(64) matching organizations.id"
+        string instagram_account_id
+        string comment_id UK
+        jsonb payload
+        string status "pending | processing | completed | failed | expired"
+        int attempts
+        timestamp next_attempt_at
+        timestamp comment_created_at
+        string last_error
         timestamp created_at
     }
 
@@ -366,8 +400,10 @@ Callback: /api/auth/meta/callback                    Callback: /api/auth/faceboo
 - Metric cards, media grids, and account lists display shimmering skeleton placeholders (`components/ui/skeleton.jsx`) during data fetching.
 - Refresh buttons animate with `animate-spin` on the `RefreshCw` icon.
 
-### 3. Error Feedback & Recovery
-- **Graph API Error Handling**: Graph API errors (e.g. messaging window restrictions or rate limits) are logged to `system_errors` and presented to the user with actionable next steps (such as the Professional Account Switch Guide).
+### 3. Error Feedback, Burst Protection & Recovery
+- **Normalized Meta Graph API Fault Tolerance (`lib/meta/client.js`)**: All outbound Graph requests enforce `AbortSignal.timeout(4500)` and route automatically by token prefix (`IG*` -> `graph.instagram.com/v21.0`, `EAA*` -> `graph.facebook.com/v21.0`). Meta codes `190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, and `1772111` normalize into structured badges with actionable dashboard remediation hints in `automation_logs`.
+- **Hybrid Fast-Path & Fair Bulkhead Spillover**: Accounts under 700 private replies/hr execute in ~1s via 0ms in-memory caching + single Neon HTTP `JOIN` + `after()` deferred logging; viral spikes (>=700/hr or Meta throttling) spill cleanly into `webhook_queue` and drain at up to 11 items/account/min via `/api/cron/drain-queue` (`FOR UPDATE SKIP LOCKED`), honoring Meta's 7-day private reply cutoff (`6d 23h` expiration).
+- **2-Step Safe Inbox DM Protection**: When `safe_inbox_mode` / `anti_spam_protection` is enabled and a DM includes an external link, commenters receive a rotated greeting with a Quick Reply button (or `"Reply 'YES'"` text fallback) first, delivering the link into Primary Inbox only after interaction.
 - **Graceful Fallbacks**: If an account's token expires, the UI flags the account with a warning badge and provides a one-click "Reconnect" button that opens the popup.
 
 ---

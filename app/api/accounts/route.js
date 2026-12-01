@@ -5,15 +5,24 @@ import { accountStore } from "@/lib/storage/account-store";
 import { unsubscribePageFromWebhooks } from "@/lib/meta/client";
 
 async function resolveSessionContext(req) {
-  try {
-    const session = await getCurrentSession(req);
+  const session = await getCurrentSession(req);
+  if (!session || !session.user) {
     return {
-      organizationId: session?.organizationId || "default_org",
-      role: session?.role || "owner",
+      authorized: false,
+      response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }),
     };
-  } catch {
-    return { organizationId: "default_org", role: "owner" };
   }
+  if (!session.organizationId) {
+    return {
+      authorized: false,
+      response: NextResponse.json({ error: "No active workspace found." }, { status: 400 }),
+    };
+  }
+  return {
+    authorized: true,
+    organizationId: session.organizationId,
+    role: session.role || "member",
+  };
 }
 
 /**
@@ -21,7 +30,9 @@ async function resolveSessionContext(req) {
  * Lists all sanitized Instagram accounts connected to the active organization.
  */
 export async function GET(req) {
-  const { organizationId } = await resolveSessionContext(req);
+  const auth = await resolveSessionContext(req);
+  if (!auth.authorized) return auth.response;
+  const { organizationId } = auth;
   try {
     const accounts = await accountStore.listAccounts(organizationId);
     const limitStatus = await accountStore.getAccountLimitStatus(organizationId);
@@ -45,7 +56,9 @@ export async function GET(req) {
  * Disconnects an account, unsubscribes webhooks where supported, and deletes credentials.
  */
 export async function POST(req) {
-  const { organizationId, role } = await resolveSessionContext(req);
+  const auth = await resolveSessionContext(req);
+  if (!auth.authorized) return auth.response;
+  const { organizationId, role } = auth;
 
   if (!hasPermission(role, PERMISSIONS.DISCONNECT_INSTAGRAM)) {
     return NextResponse.json(

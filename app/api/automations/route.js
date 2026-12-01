@@ -58,7 +58,8 @@ export async function GET(req) {
         publicReplyText: a.public_reply_text,
         dmEnabled: Boolean(a.dm_enabled),
         dmMessageText: a.dm_message_text,
-        antiSpamProtection: a.anti_spam_protection !== false,
+        antiSpamProtection: (a.safe_inbox_mode ?? a.anti_spam_protection ?? true) !== false,
+        safeInboxMode: (a.safe_inbox_mode ?? a.anti_spam_protection ?? true) !== false,
         status: a.status || "active",
         executionCount: a.execution_count || 0,
         lastExecutedAt: a.last_executed_at || null,
@@ -112,6 +113,7 @@ export async function POST(req) {
       dmEnabled = true,
       dmMessageText = null,
       antiSpamProtection = true,
+      safeInboxMode = null,
     } = body;
 
     const targetAccountId = accountId || instagramAccountId;
@@ -203,7 +205,8 @@ export async function POST(req) {
       publicReplyText: publicReplyEnabled ? publicReplyText.trim() : null,
       dmEnabled: Boolean(dmEnabled),
       dmMessageText: dmEnabled ? dmMessageText.trim() : null,
-      antiSpamProtection: antiSpamProtection !== false,
+      antiSpamProtection: (safeInboxMode ?? antiSpamProtection ?? true) !== false,
+      safeInboxMode: (safeInboxMode ?? antiSpamProtection ?? true) !== false,
       status: "active",
     });
 
