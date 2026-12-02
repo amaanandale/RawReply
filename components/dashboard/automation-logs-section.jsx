@@ -115,6 +115,19 @@ export function getErrorBadgeInfo(errorCode, errorMessage, stepFailed, subcode =
     };
   }
 
+  if (code === "no_matching_automation" || code === "keyword_not_matched" || code === "self_comment_ignored") {
+    return {
+      label:
+        code === "no_matching_automation"
+          ? "No Matching Automation"
+          : code === "keyword_not_matched"
+          ? "Keyword Not Matched"
+          : "Self-Comment Ignored",
+      variant: "secondary",
+      hint: customHint || errorMessage || "Event skipped by automation rules",
+    };
+  }
+
   if (msg.includes("invalid for a private reply") || (code === "100" && stepFailed === "private_dm")) {
     return {
       label: "Private Reply Ineligible",
@@ -344,6 +357,7 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
               const isFb = log.platform === "facebook" || log.platform === "facebook_page";
               const isSuccess = log.status === "success";
               const isPartial = log.status === "partial_error";
+              const isSkipped = log.status === "skipped" || log.status === "queued";
               const isFailed = log.status === "failed";
               const badgeInfo = (!isSuccess && log.errorMessage)
                 ? getErrorBadgeInfo(
@@ -439,6 +453,11 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
                       {isPartial && (
                         <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200 text-xs font-semibold inline-flex items-center gap-1">
                           <AlertTriangle className="size-3" /> Partial
+                        </Badge>
+                      )}
+                      {isSkipped && (
+                        <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-300 text-xs font-semibold inline-flex items-center gap-1">
+                          <Info className="size-3" /> {log.status === "queued" ? "Queued" : "Skipped"}
                         </Badge>
                       )}
                       {isFailed && (

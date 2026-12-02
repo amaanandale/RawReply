@@ -1,13 +1,13 @@
-import { NextResponse, after } from "next/server";
+import { NextResponse } from "next/server";
 import { verifyWebhookSignature, normalizeWebhookEvents } from "@/lib/meta/webhooks";
 import { durableEventStore } from "@/lib/events/durable-store";
 import { logSystemError, ERROR_CATEGORIES, ERROR_SEVERITIES } from "@/lib/monitoring/error-logger";
 import { processIncomingComment, processIncomingMessage } from "@/lib/meta/automation-runner";
-import { checkAndMarkHotDedup } from "@/lib/meta/runtime-cache";
+import { isHotDedupSeen, markHotDedup } from "@/lib/meta/runtime-cache";
 
 // Co-locate directly with Meta Graph API US-East edge (iad1) for minimal DM latency on 0ms cache hits
 export const preferredRegion = "iad1";
-export const maxDuration = 30;
+export const maxDuration = 15;
 
 /**
  * GET /api/webhooks/meta
@@ -133,14 +133,14 @@ export async function POST(req) {
 
   // Normalize incoming event entries
   const events = normalizeWebhookEvents(payload);
-  const scheduleAfter = (fn) => after(fn);
 
-  // Execute high-speed parallel replies first, defer durable webhook DB persistence into after()
+  // Process each event synchronously inside request handler so Vercel never drops pending replies or logs
   for (const event of events) {
-    if (checkAndMarkHotDedup(event.dedupKey)) {
+    if (isHotDedupSeen(event.dedupKey)) {
       continue;
     }
 
+    let dispatched = false;
     try {
       if (event.type === "instagram_comment" || event.type === "facebook_comment") {
         await processIncomingComment({
@@ -155,8 +155,8 @@ export async function POST(req) {
           webhookReceivedAt,
           accountId: event.accountId,
           platform: event.platform || (event.type.startsWith("facebook") ? "facebook" : "instagram"),
-          scheduleAfter,
         });
+        dispatched = true;
       } else if (
         event.type === "instagram_message" ||
         event.type === "facebook_message" ||
@@ -171,8 +171,8 @@ export async function POST(req) {
           postbackPayload: event.data?.payload || null,
           accountId: event.accountId,
           platform: event.platform || (event.type.startsWith("facebook") ? "facebook" : "instagram"),
-          scheduleAfter,
         });
+        dispatched = true;
       }
     } catch (processErr) {
       console.error(
@@ -186,17 +186,18 @@ export async function POST(req) {
       );
     }
 
-    // Persist durable webhook audit & mark processed strictly post-response
-    after(async () => {
-      try {
-        const ingestResult = await durableEventStore.ingestEvent(event);
-        if (!ingestResult?.duplicate) {
-          await durableEventStore.markProcessed(event.id);
-        }
-      } catch (ingestErr) {
-        console.warn("[MetaWebhook] Post-response durable event write note:", ingestErr.message);
+    if (dispatched) {
+      markHotDedup(event.dedupKey);
+    }
+
+    try {
+      const ingestResult = await durableEventStore.ingestEvent(event);
+      if (!ingestResult?.duplicate) {
+        await durableEventStore.markProcessed(event.id);
       }
-    });
+    } catch (ingestErr) {
+      console.warn("[MetaWebhook] Durable event write note:", ingestErr.message);
+    }
   }
 
   // Fast 200 acknowledgement as required by Meta webhook SLA
