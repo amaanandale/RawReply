@@ -601,7 +601,14 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
                         <div className="rounded-md border border-destructive/20 bg-destructive/5 p-3 text-xs space-y-1.5">
                           <div className="flex items-center justify-between text-[11px] font-semibold text-destructive">
                             <span>Exact Meta Graph API Error Trace:</span>
-                            {log.errorCode && <span className="font-mono">Code: {log.errorCode}</span>}
+                            <span className="font-mono flex items-center gap-2">
+                              {(log.details?.dmErrorHttpStatus || log.details?.pubErrorHttpStatus) && (
+                                <span>
+                                  HTTP {log.details.dmErrorHttpStatus || log.details.pubErrorHttpStatus}
+                                </span>
+                              )}
+                              {log.errorCode && <span>Code: {log.errorCode}</span>}
+                            </span>
                           </div>
                           <p className="font-mono text-[11px] text-destructive/90 break-words bg-background/80 p-2 rounded border border-destructive/15">
                             {log.errorMessage}
