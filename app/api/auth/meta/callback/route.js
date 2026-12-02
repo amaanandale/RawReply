@@ -459,25 +459,7 @@ export async function GET(req) {
 
       const primaryPage = facebookPages[0];
 
-      // Subscribe the Facebook Page's feed & messages webhooks
-      try {
-        await subscribePageToWebhooks({
-          pageId: primaryPage.pageId,
-          pageAccessToken: primaryPage.pageToken,
-        });
-      } catch (webhookErr) {
-        console.warn(
-          JSON.stringify({
-            level: "warn",
-            service: "MetaOAuthCallback",
-            action: "facebook_webhook_subscription_warning",
-            pageId: primaryPage.pageId,
-            error: webhookErr.message,
-          })
-        );
-      }
-
-      // Save Facebook Page in AccountStore with platform = 'facebook_page'
+      // Save Facebook Page in AccountStore with platform = 'facebook_page' (encrypts pageToken -> encrypted_page_token)
       await accountStore.saveAccount({
         organizationId,
         platform: "facebook_page",
@@ -492,6 +474,40 @@ export async function GET(req) {
         pageToken: primaryPage.pageToken,
         tokenExpiresAt,
       });
+
+      // Decrypt stored encrypted_page_token (falling back to primaryPage.pageToken) and subscribe feed + messages webhooks
+      let pageWebhookStatus = "subscribed";
+      let pageWebhookError = null;
+      try {
+        const storedTokens = await accountStore
+          .getDecryptedTokens(organizationId, primaryPage.pageId)
+          .catch(() => null);
+        const pageAccessToken = storedTokens?.pageToken || primaryPage.pageToken;
+        if (!pageAccessToken) {
+          throw new Error("Facebook Page access token is missing; cannot subscribe page webhooks.");
+        }
+        await subscribePageToWebhooks({
+          pageId: primaryPage.pageId,
+          pageAccessToken,
+        });
+      } catch (webhookErr) {
+        pageWebhookStatus = "error";
+        pageWebhookError = webhookErr.message;
+        console.warn(
+          JSON.stringify({
+            level: "warn",
+            service: "MetaOAuthCallback",
+            action: "facebook_webhook_subscription_warning",
+            pageId: primaryPage.pageId,
+            error: webhookErr.message,
+          })
+        );
+      }
+
+      await db.updateInstagramAccountWebhook(primaryPage.pageId, {
+        status: pageWebhookStatus,
+        error: pageWebhookError,
+      }).catch(() => {});
 
       console.log(
         JSON.stringify({

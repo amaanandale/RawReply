@@ -82,20 +82,20 @@ export async function GET(req) {
 
     // 3. Decrypt tokens to query Meta Graph API
     const tokens = await accountStore.getDecryptedTokens(effectiveOrgId, account.id);
+    const isFacebook = account.platform === "facebook" || account.platform === "facebook_page";
     if (!tokens || (!tokens.pageToken && !tokens.accessToken)) {
       return NextResponse.json(
-        { error: `${account.platform === "facebook" ? "Facebook Page" : "Instagram"} access tokens are missing or invalid. Please reconnect the account.` },
+        { error: `${isFacebook ? "Facebook Page" : "Instagram"} access tokens are missing or invalid. Please reconnect the account.` },
         { status: 400 }
       );
     }
 
     const effectiveToken = tokens.pageToken || tokens.accessToken;
-    const isFacebook = account.platform === "facebook";
 
     // 4. Fetch actual media from Meta Graph API (Instagram media or Facebook Page posts)
     const result = isFacebook
       ? await fetchFacebookPagePosts({
-          pageId: account.pageId || account.id,
+          pageId: account.pageId || account.facebookPageId || account.id,
           pageAccessToken: effectiveToken,
           after: afterCursor,
           limit,

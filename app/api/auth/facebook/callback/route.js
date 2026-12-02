@@ -14,6 +14,7 @@ import {
   subscribePageToWebhooks,
 } from "@/lib/meta/client";
 import { accountStore } from "@/lib/storage/account-store";
+import { db } from "@/lib/db/client";
 
 /**
  * GET /api/auth/facebook/callback
@@ -290,15 +291,6 @@ export async function GET(req) {
 
     const primaryPage = facebookPages[0];
 
-    try {
-      await subscribePageToWebhooks({
-        pageId: primaryPage.pageId,
-        pageAccessToken: primaryPage.pageToken,
-      });
-    } catch (whErr) {
-      console.warn("[FacebookOAuthCallback] Webhook subscription warning:", whErr.message);
-    }
-
     await accountStore.saveAccount({
       organizationId,
       platform: "facebook_page",
@@ -313,6 +305,31 @@ export async function GET(req) {
       pageToken: primaryPage.pageToken,
       tokenExpiresAt,
     });
+
+    let pageWebhookStatus = "subscribed";
+    let pageWebhookError = null;
+    try {
+      const storedTokens = await accountStore
+        .getDecryptedTokens(organizationId, primaryPage.pageId)
+        .catch(() => null);
+      const pageAccessToken = storedTokens?.pageToken || primaryPage.pageToken;
+      if (!pageAccessToken) {
+        throw new Error("Facebook Page access token is missing; cannot subscribe page webhooks.");
+      }
+      await subscribePageToWebhooks({
+        pageId: primaryPage.pageId,
+        pageAccessToken,
+      });
+    } catch (whErr) {
+      pageWebhookStatus = "error";
+      pageWebhookError = whErr.message;
+      console.warn("[FacebookOAuthCallback] Webhook subscription warning:", whErr.message);
+    }
+
+    await db.updateInstagramAccountWebhook(primaryPage.pageId, {
+      status: pageWebhookStatus,
+      error: pageWebhookError,
+    }).catch(() => {});
 
     return popupResponse({
       success: true,

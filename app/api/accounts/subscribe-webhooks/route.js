@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { accountStore } from "@/lib/storage/account-store";
+import { db } from "@/lib/db/client";
 import {
   subscribeInstagramAccountToWebhooks,
   subscribePageToWebhooks,
@@ -32,7 +33,9 @@ export async function POST(req) {
       ? accounts.find(
           (a) =>
             String(a.id) === String(accountId) ||
-            String(a.instagramBusinessId) === String(accountId)
+            String(a.instagramBusinessId) === String(accountId) ||
+            String(a.pageId) === String(accountId) ||
+            String(a.facebookPageId) === String(accountId)
         )
       : accounts[0];
 
@@ -52,12 +55,14 @@ export async function POST(req) {
     }
 
     const results = [];
-    const isFacebook = targetAccount.platform === "facebook";
+    const isFacebook =
+      targetAccount.platform === "facebook" || targetAccount.platform === "facebook_page";
 
     if (isFacebook) {
-      const pageId = targetAccount.pageId || targetAccount.id;
+      const pageId = targetAccount.pageId || targetAccount.facebookPageId || targetAccount.id;
+      const rawPageToken = tokens.pageToken || tokens.accessToken;
       const pageToken = sanitizeAndValidateAccessToken(
-        tokens.pageToken || tokens.accessToken,
+        rawPageToken,
         "subscribeWebhooks:facebook"
       );
       if (pageId && pageToken) {
@@ -96,6 +101,11 @@ export async function POST(req) {
         }
       }
     }
+
+    await db.updateInstagramAccountWebhook(targetAccount.id, {
+      status: "subscribed",
+      error: null,
+    }).catch(() => {});
 
     return NextResponse.json({
       success: true,
