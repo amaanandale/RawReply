@@ -73,6 +73,7 @@ async function runMigrations() {
 
   const pool = new Pool({
     connectionString: databaseUrl,
+    connectionTimeoutMillis: 30000,
     ssl:
       !databaseUrl.includes("localhost") && !databaseUrl.includes("127.0.0.1")
         ? { rejectUnauthorized: false }

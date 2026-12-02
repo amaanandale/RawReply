@@ -145,6 +145,7 @@ export async function POST(req) {
       if (event.type === "instagram_comment" || event.type === "facebook_comment") {
         await processIncomingComment({
           commentId: event.data?.commentId,
+          parentId: event.data?.parentId || null,
           postId: event.data?.postId,
           text: event.data?.text,
           commenterId: event.data?.from?.id,

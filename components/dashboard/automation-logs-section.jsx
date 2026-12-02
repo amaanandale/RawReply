@@ -32,42 +32,54 @@ export function formatDurationMs(ms) {
 /**
  * Maps raw Meta error codes and messages into human-readable diagnostic badges
  */
-export function getErrorBadgeInfo(errorCode, errorMessage, stepFailed) {
+export function getErrorBadgeInfo(errorCode, errorMessage, stepFailed, subcode = null, customHint = null) {
   const code = String(errorCode || "").toLowerCase();
+  const sub = Number(subcode);
   const msg = String(errorMessage || "").toLowerCase();
 
   if (code.includes("token_expired") || code === "190" || msg.includes("token") || msg.includes("session")) {
     return {
       label: "Token Expired",
       variant: "destructive",
-      hint: "Reconnect account to refresh access token",
+      hint: customHint || "Reconnect account to refresh access token",
     };
   }
 
   if (
-    code === "10" ||
+    sub === 2534027 ||
     msg.includes("messaging window") ||
     msg.includes("24-hour") ||
-    msg.includes("7 days") ||
-    msg.includes("subcode 2534027")
+    msg.includes("7 days")
   ) {
     return {
       label: "Messaging Window Closed",
       variant: "warning",
-      hint: "Meta requires comment private replies within 7 days",
+      hint: customHint || "Meta requires comment private replies within 7 days",
     };
   }
 
   if (
+    sub === 33 ||
+    code === "10" ||
     code === "200" ||
     msg.includes("permission") ||
-    msg.includes("allow access to messages") ||
-    msg.includes("pages_messaging")
+    msg.includes("instagram_business_manage_comments") ||
+    msg.includes("moderate")
   ) {
     return {
-      label: "Missing Permission",
+      label: sub === 33 ? "Unsupported Comment / Permission" : "Missing Permission",
       variant: "destructive",
-      hint: 'Enable "Allow access to messages" in Instagram Settings > Messages',
+      hint:
+        customHint ||
+        "Reconnect Instagram with instagram_business_manage_comments permission, or ensure your Facebook user has the MODERATE task on the linked Facebook Page.",
+    };
+  }
+
+  if (msg.includes("allow access to messages") || msg.includes("pages_messaging")) {
+    return {
+      label: "Missing Messaging Permission",
+      variant: "destructive",
+      hint: customHint || 'Enable "Allow access to messages" in Instagram Settings > Messages',
     };
   }
 
@@ -324,7 +336,13 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
               const isPartial = log.status === "partial_error";
               const isFailed = log.status === "failed";
               const badgeInfo = (!isSuccess && log.errorMessage)
-                ? getErrorBadgeInfo(log.errorCode, log.errorMessage, log.stepFailed)
+                ? getErrorBadgeInfo(
+                    log.errorCode,
+                    log.errorMessage,
+                    log.stepFailed,
+                    log.details?.pubErrorSubcode || log.details?.dmErrorSubcode,
+                    log.details?.remediationHint
+                  )
                 : null;
               const timing = log.details?.timing || null;
               const totalMs = timing?.total_processing_ms ?? log.durationMs ?? null;
