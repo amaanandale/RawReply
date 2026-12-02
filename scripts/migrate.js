@@ -1,6 +1,11 @@
 import fs from "fs";
 import path from "path";
+import net from "net";
 import pg from "pg";
+
+if (typeof net.setDefaultAutoSelectFamily === "function") {
+  net.setDefaultAutoSelectFamily(false);
+}
 
 const { Pool } = pg;
 

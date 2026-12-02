@@ -115,6 +115,16 @@ export function getErrorBadgeInfo(errorCode, errorMessage, stepFailed, subcode =
     };
   }
 
+  if (msg.includes("invalid for a private reply") || (code === "100" && stepFailed === "private_dm")) {
+    return {
+      label: "Private Reply Ineligible",
+      variant: "warning",
+      hint:
+        customHint ||
+        "Meta rejected Private DM for this comment: nested replies (replies to existing comments), repeated private replies, or commenters with Instagram message requests disabled cannot receive a comment Private Reply.",
+    };
+  }
+
   if (msg.includes("comment") && (msg.includes("deleted") || msg.includes("not found") || code === "100")) {
     return {
       label: "Comment Unavailable",
