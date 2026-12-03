@@ -1,436 +1,242 @@
-# RAWREPLY — DESIGN SPECIFICATION & ARCHITECTURE
-Version: 2.1
-Status: Permanent design specification, system architecture, and UI reference
+# RAWREPLY — ENTERPRISE SYSTEM ARCHITECTURE & DESIGN SPECIFICATION (`DESIGN.md` / `design.md`)
+
+> Version: 3.0  
+> Status: Permanent system design architecture, security model, database specification, and UI governance reference.
 
 ---
 
-## 1. SYSTEM & INFRASTRUCTURE ARCHITECTURE
+## 1. Executive Architecture & Design Philosophy
 
-- **Frontend & Backend Runtime**: Next.js 16.4.5 (App Router, JavaScript-only `.js`/`.jsx`), deployed on Vercel Serverless Functions.
-- **Region Co-Location & Keep-Warm**: Webhook handlers ([`app/api/webhooks/meta/route.js`](app/api/webhooks/meta/route.js), [`app/api/webhooks/instagram/route.js`](app/api/webhooks/instagram/route.js)) export `preferredRegion = "iad1"` to run right next to Meta's US-East Graph API servers while warm invocations hit the 0ms in-memory cache; [`app/api/cron/drain-queue/route.js`](app/api/cron/drain-queue/route.js) exports `preferredRegion = "cle1"` alongside Neon (`us-east-2`). `vercel.json` runs the daily queue drain cron (`0 3 * * *` -> `GET /api/cron/drain-queue`), while `GET /api/webhooks/meta?ping=1` (fast `200 OK` without DB hit) and `GET /api/cron/drain-queue` (authenticated via `CRON_SECRET`) can also be triggered at higher frequency by an external scheduler.
-- **Database Drivers**:
-  - Control-plane & cron workers: `pg.Pool` (`lib/db/client.js`) with additive migrations (`001`–`014`) run via `scripts/migrate.js`.
-  - Webhook hot path: `@neondatabase/serverless` HTTP driver (`neon(process.env.DATABASE_URL)`) executing a single SQL `JOIN` (`instagram_accounts` + active `automations`) on cache miss.
-- **Centralized Meta Graph Client (`lib/meta/client.js`)**: Meta Graph API v21.0 with automatic token-prefix host routing (`IG*` -> `https://graph.instagram.com/v21.0`, `EAA*` -> `https://graph.facebook.com/v21.0`), `AbortSignal.timeout(4500)` on every outbound `fetch`, and normalized error codes (`190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, `1772111`).
+RawReply is a multi-tenant, real-time social automation and lead qualification SaaS platform built on **Next.js 16.4.5 (App Router, JavaScript-only `.js`/`.jsx`)**, deployed on **Vercel Serverless Functions**, and backed by **Neon Serverless PostgreSQL** with a local encrypted/JSON fallback for headless test environments.
 
----
-
-## 2. PRODUCT DESIGN PHILOSOPHY
-
-RawReply is an enterprise-grade SaaS platform for Instagram comment automation, private direct message qualification, and verified lead collection.
-
-The entire product strictly adheres to a **MOBILE-FIRST** design philosophy:
-1. **Mobile phones** (primary viewport benchmark: 390px).
-2. **Tablets** (768px – 1024px).
-3. **Laptops** (1280px – 1440px).
-4. **Large desktop displays** (1600px+).
-
-Mobile is the primary user experience. Business owners frequently manage accounts, check leads, and review automations from their mobile devices. Every page and component must be fully responsive, legible, and functional on a 390px viewport before desktop enhancements are applied.
-
-### Brand Personality
-- **Professional**: Clean, enterprise-level design.
-- **Modern**: Refined typography, subtle borders, high contrast.
-- **Trustworthy**: Clear security indicators, transparent status feedback.
-- **Efficient**: Minimal clicks, keyboard-friendly, rapid data hydration.
-- **Restrained**: No unnecessary AI glow effects, cartoon graphics, or heavy animations.
+### Core Architectural Principles
+1. **Multi-Tenant Isolation by Default**: Every business workspace maps to a `VARCHAR(64)` `organization_id`. Customer routes derive `organizationId` strictly from verified server sessions (`getCurrentSession(req)`), never trusting client-supplied tenant IDs.
+2. **Fault-Isolated Execution**: Inbound comment webhooks (`POST /api/webhooks/meta`) run private DM delivery (`runPrivateDm`) and public comment reply (`runPublicReply`) concurrently via `Promise.allSettled([runPrivateDm(), runPublicReply()])` inside the request lifecycle (`maxDuration = 15`), ensuring one slow or failing Meta endpoint never blocks or drops the other.
+3. **Zero-Silent-Drop Guarantees**: Every eligible comment execution records an authoritative trace (`automation_executions`, `automation_logs`, `comments`, `webhook_events`, and `system_errors` on failure) plus a fair per-account persistent spillover queue (`webhook_queue`) under viral bursts or upstream rate limits.
+4. **Hot-Path Latency Engineering**:
+   - Webhook routes (`app/api/webhooks/meta/route.js`, `app/api/webhooks/instagram/route.js`) declare `preferredRegion = "iad1"` (US East, co-located with Meta's Graph API edge) and expose `GET /api/webhooks/meta?ping=1` for keep-warm heartbeats without DB overhead.
+   - A 5-minute in-memory runtime cache (`lib/meta/runtime-cache.js`) eliminates DB round-trips on warm invocations (`0ms` DB lookup), backed on cache miss by a single Neon HTTP `JOIN` (`@neondatabase/serverless` `neon()`) and live `pg.Pool` fallback.
+   - Zero extra `GET` profile fetches on incoming comments — `{name}` / `{username}` interpolation reads directly from Meta's webhook `value.from` payload.
+5. **Horizontal Serverless Scalability**: All hot-path deduplication and rate limiting gracefully bridge stateless Vercel lambdas via durable PostgreSQL uniqueness constraints (`webhook_events.dedup_key`, `webhook_queue.comment_id`, `automation_executions`) and `FOR UPDATE OF q SKIP LOCKED` row-level queue locking (`preferredRegion = "cle1"` alongside Neon `us-east-2`).
 
 ---
 
-## 3. COLOR SYSTEM & DESIGN TOKENS
+## 2. End-to-End System Topology
 
-RawReply uses a refined neutral SaaS palette with a distinctive primary brand accent:
-
-### Brand Accent
-- **Primary Brand Accent**: `#635BFF` (Deep Indigo / Violet)
-- **Primary Foreground**: `#FFFFFF`
-- **Primary Hover**: `#5248E5`
-- **Primary Subdued**: `rgba(99, 91, 255, 0.1)`
-
-### Surface & Background
-- **Main Background**: `#FFFFFF` (Dark: `#0B0F19`)
-- **Application / Canvas**: `#F8F9FC` (Dark: `#0F172A`)
-- **Card / Surface**: `#FFFFFF` (Dark: `#1E293B`)
-- **Secondary Surface / Subdued**: `#F1F3F7` (Dark: `#334155`)
-
-### Typography Colors
-- **Primary Heading & Text**: `#171923` (Dark: `#F8FAFC`)
-- **Secondary Text**: `#667085` (Dark: `#94A3B8`)
-- **Muted Text / Captions**: `#98A2B3` (Dark: `#64748B`)
-
-### Borders & Dividers
-- **Default Border**: `#E5E7EB` (Dark: `#334155`)
-- **Subtle Divider**: `#EEF0F3` (Dark: `#1E293B`)
-- **Focus Ring**: `rgba(99, 91, 255, 0.4)`
-
-### Platform Identity Colors
-- **Instagram Gradient**: `linear-gradient(45deg, #f09433, #dc2743, #bc1888)`
-- **Facebook Blue**: `#1877F2`
-- **Microsoft Green / Blue**: `#00A4EF` / `#107C41`
-
-### Status Indicators
-- **Success / Connected**: `#16A34A` (Background: `#F0FDF4`, Border: `#BBF7D0`)
-- **Warning / Action Required**: `#D97706` (Background: `#FFFBEB`, Border: `#FDE68A`)
-- **Error / Disconnected**: `#DC2626` (Background: `#FEF2F2`, Border: `#FECACA`)
-- **Information**: `#2563EB` (Background: `#EFF6FF`, Border: `#BFDBFE`)
-
----
-
-## 4. TYPOGRAPHY & SPACING
-
-- **Font Family**: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif.
-- **Base Font Size**: 14px on mobile, 14px–16px on desktop.
-- **Headings**:
-  - `H1` (Page Title): `text-xl sm:text-2xl font-bold tracking-tight text-foreground`
-  - `H2` (Section Header): `text-base sm:text-lg font-bold text-foreground`
-  - `H3` (Card Header): `text-sm sm:text-base font-semibold text-foreground`
-  - `Caption`: `text-xs text-muted-foreground`
-- **Spacing Scale**: 4px base (`p-1` = 4px, `p-2` = 8px, `p-3` = 12px, `p-4` = 16px, `p-6` = 24px, `p-8` = 32px).
-- **Touch Target**: Minimum 44px height for interactive elements on mobile.
-
----
-
-## 5. USER JOURNEYS & APPLICATION VIEWS
-
-### 1. Authentication & Onboarding
-- **Sign In (`/login`) & Sign Up (`/signup`)**:
-  - Clean card form with email, password, and Google SSO option.
-  - Inline client validation with Zod error messages.
-  - Automatic redirect to `/dashboard` upon session cookie creation.
-- **Password Recovery (`/forgot-password`, `/reset-password`)**:
-  - Self-service email OTP / token recovery flow.
-
-### 2. Dashboard Overview (`/dashboard`)
-- **Four Core Metrics Bar**:
-  - *Qualified Leads*: Count of verified phone number submissions.
-  - *Active Automations*: Count of published trigger workflows.
-  - *Connected Accounts*: Current social accounts connected.
-  - *Leads Today*: Leads captured within the last 24 hours.
-- **Getting Started Checklist**:
-  - 4-step progress tracker (Connect Instagram -> Select Post -> Configure Questions -> Set Up Excel).
-  - Step 1 opens the Meta Unified Login popup directly.
-- **Connected Account Card**:
-  - Displays primary connected `@username`, profile picture, platform badge (`IG Professional` / `Facebook Page`), and webhook status indicator.
-  - Reconnect button opens the OAuth popup; Disconnect button safely unlinks.
-  - Dual connection buttons ("Continue with Instagram" + "Continue with Facebook") when no account is connected.
-- **Media Library & Quick Trigger Creator**:
-  - Filter tabs: *All*, *Reels (Videos)*, *Images*.
-  - Post cards show media thumbnail, caption preview, like/comment counts, and direct Instagram link.
-  - Posts with active automations display an `Active` badge and an "Edit Automation" button.
-  - Posts without automations display "Create Automation" which opens the **Quick Automation Builder Modal** (auto-populates post ID, thumbnail, trigger type, public comment reply, and private DM message).
-
-### 3. Connected Accounts Management (`/dashboard/accounts`)
-- **Workspace Social Account Slots**:
-  - Visual capacity bar displaying `X of 4 slots used (Y remaining)`.
-  - Disconnect action with confirmation dialog.
-- **Dual Connection Actions**:
-  - **Continue with Instagram**: Primary emerald button (`bg-emerald-600 hover:bg-emerald-700 text-white`) triggering Meta Unified Login with Instagram onboarding (`/api/auth/meta/authorize?platform=instagram&popup=1` -> `https://www.facebook.com/dialog/oauth` with `config_id: process.env.META_CONFIG_ID || '3069610816721440'`, `prompt=login`, `override_default_response_type=true`, and no conflicting scope or Instagram App ID).
-  - **Continue with Facebook**: Clean emerald-accent outline button triggering Facebook Page OAuth (`/api/auth/meta/authorize?platform=facebook&popup=1` -> `https://www.facebook.com/dialog/oauth` with redirect to `/api/auth/facebook/callback`).
-  - Both open in a 600x740 popup (`rawreply_oauth_popup`, `width=600,height=740,scrollbars=yes,resizable=yes`). State is verified directly via an HMAC-SHA256 signed state token (bypassing SameSite cookie drops). On completion, the callback dispatches across BroadcastChannel (`rawreply_oauth`), localStorage (`rawreply_oauth_complete`), and window.opener.postMessage, while the parent dashboard tab immediately closes the popup via `popupRef.current?.close()` and re-fetches account and overview data. The popup never redirects to `/dashboard` inside itself.
-- **Webhook Synchronization**:
-  - "Sync Webhooks" button on each account card triggers `POST /api/accounts/[id]/sync-webhooks` to immediately subscribe or re-verify that account's comments and messages webhooks with Meta using its own decrypted tokens.
-- **Instagram Professional Setup Guide**:
-  - Expandable banner with 3-step illustrated instructions on switching personal accounts to Creator/Business in the Instagram mobile app and linking to a Facebook Page.
-
-### 4. Automations Workflow Manager (`/dashboard/automations`)
-- **Two Posts Per Row on Mobile**:
-  - Post selector grid renders 2 items per row on mobile devices (`grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3`) with aspect-ratio thumbnails, 2-line caption previews, and emerald selection borders.
-- **Guided 3-Section Automation Builder (`automations-manager.jsx` & `dashboard-overview-client.jsx`)**:
-  - **Section 1 — Choose Trigger Condition**: Any Comment vs. Specific Keywords with quick-pick chips (`PRICE`, `DETAILS`, `LINK`, `SEND`, `INFO`, `LOCATION`, `BROCHURE`).
-  - **Section 2 — Public Comment Reply**: Editable input with personalized greeting chips (`"Hello {name}, sent you the details in DM! 📩"`, `"Hello {name}! Just messaged you the link ✨"`, `"Hello {name}, check your inbox for all info 🙌"`, `"Hello {name}! Shared everything in your DM ✅"`) and `+ {name}` insertion tag.
-  - **Section 3 — Direct Message (DM) & Done**: Compact mobile-first DM textarea (with `+ {name}` helper and no cluttering preview card), **Safe Inbox Mode (Keep DMs out of Hidden/Spam)** toggle (default ON), and thumb-friendly **Save Automation** CTA.
-- **Automation Cards Grid**:
-  - Filter by Active, Paused, or All.
-  - Card displays targeted post thumbnail, automation title, trigger keywords, public reply preview, DM preview, and execution count.
-  - Toggle switch to pause or activate the automation instantly.
-  - "Edit Automation" opens the guided 3-section modal to update trigger rules, reply text, and DM qualification messages.
-  - **Test Trigger Pipeline Modal**: Diagnostic simulator (`/api/automations/test-simulate`) that lets users simulate an incoming Instagram comment and verifies keyword matching, public reply generation, and private DM payload formatting in real time without waiting for live Meta webhooks.
-- **Automation & Error Logs Section (`components/dashboard/automation-logs-section.jsx`)**:
-  - Embedded in both `/dashboard` and `/dashboard/activity` with Platform filter pills (All, Instagram, Facebook Page), Status filter pills (All, Errors Only, Delivered), and human-readable error badges (Messaging Window Closed, Token Expired, Missing Permission, Action Blocked) displaying exact Meta Graph API error messages.
-
-### 5. Qualified Leads & Excel Integration (`/dashboard/leads`)
-- **Mobile Lead Cards**:
-  - Shows customer phone number formatted as primary title.
-  - Sub-details: Instagram `@username`, triggering post caption, captured timestamp, and Excel sync status badge.
-- **Desktop Data Table**:
-  - Searchable by phone number, username, or post ID.
-  - Filter by date range and Excel sync status.
-- **Export Actions**:
-  - Instant CSV and Excel (`.xlsx`) downloads via `lib/export/xlsx.js`.
-  - Automatic background synchronization to connected Microsoft OneDrive / SharePoint Excel workbooks.
-
-### 6. Team & Workspace Management (`/dashboard/team`)
-- Multi-user invitations with granular roles: `owner`, `admin`, `member`.
-- Pending invitation cancellation and member removal.
-
-### 7. Super Admin Portal (`/admin`)
-- Platform-level management for operators (`platform_role === 'super_admin'`).
-- Metrics overview, customer organizations list, system errors audit, and webhook diagnostic logs.
+```
+                          ┌────────────────────────────────────────┐
+                          │   Browser / Mobile Client (390px+)     │
+                          │  /dashboard/*  ·  /admin/*  ·  OAuth   │
+                          └───────────┬──────────────────┬─────────┘
+                                      │                  │
+                         HttpOnly JWT │                  │ Meta Popup OAuth
+                         + Refresh    │                  ▼
+                                      │       ┌──────────────────────┐
+                                      ▼       │ Meta Graph API v21.0 │
+                     ┌────────────────────┐   │  graph.instagram.com │
+                     │ Edge Proxy         │   │  graph.facebook.com  │
+                     │ (proxy.js)         │   └──────────┬───────────┘
+                     │ HS256 JWT Check    │              │
+                     └────────┬───────────┘              │ X-Hub-Signature-256
+                              │                          │ (POST /api/webhooks/meta)
+                              ▼                          ▼
+     ┌───────────────────────────────────┐    ┌──────────────────────────────────────┐
+     │ App Router API & RSC Control Plane│    │ Webhook Hot Path (iad1, maxDur=15s)  │
+     │ - /api/auth/* (JWT/Refresh/OAuth) │    │ 1. timingSafeEqual HMAC Verify       │
+     │ - /api/automations/* (invalidate) │    │ 2. Self-Echo & 5m Dedup Read Check   │
+     │ - /api/accounts/* (4-slot limit)  │    │ 3. 0ms Map Cache -> Neon HTTP JOIN   │
+     │ - /api/leads/* & /api/admin/*     │    │    -> db.findAccountByAnyId Fallback │
+     └────────────────┬──────────────────┘    │ 4. 700/hr Burst Guard -> webhook_queue│
+                      │                       │ 5. Promise.allSettled([              │
+                      │                       │      runPrivateDm(),                 │
+                      │                       │      runPublicReply()                │
+                      │                       │    ])                                │
+                      │                       │ 6. Mark Dedup + Persist Logs/Leads   │
+                      │                       └──────────┬───────────────────────────┘
+                      │                                  │
+                      ▼                                  ▼
+     ┌────────────────────────────────────────────────────────────────────────────────┐
+     │                    Neon Serverless PostgreSQL (Migrations 001–014)             │
+     │  pg.Pool (control plane & cle1 cron)   ·   neon() HTTP (webhook hot-path JOIN) │
+     │  users · sessions · organizations · instagram_accounts (AES-256-GCM tokens)    │
+     │  automations · automation_logs · automation_executions · captured_leads        │
+     │  webhook_events · webhook_queue (FOR UPDATE SKIP LOCKED) · system_errors       │
+     └────────────────────────────────────────┬───────────────────────────────────────┘
+                                              │
+                                              ▼
+                               ┌──────────────────────────────────┐
+                               │ Cron Drain Worker (cle1, max=60s)│
+                               │ GET /api/cron/drain-queue        │
+                               │ CRON_SECRET · 11/account/min     │
+                               │ Expire >6d 23h · Retry <=3x      │
+                               └──────────────────────────────────┘
+```
 
 ---
 
-## 6. DATABASE SCHEMA (NEON POSTGRESQL)
+## 3. Multi-Tenant Security, Authentication & RBAC Model
 
-The application runs on Neon PostgreSQL (`DATABASE_URL`) with sequential additive-only migrations (`001`–`014`), multi-tenant `VARCHAR(64)` `organization_id` isolation, and composite indexes (`idx_automation_logs_*`, `idx_webhook_queue_pending (status, next_attempt_at, instagram_account_id)`). Note: execution & latency telemetry is persisted in `automation_logs` and exposed alongside login/error events via `/api/automations/logs` and `/api/activity`.
+### Custom Dual-Token Session Lifecycle (`lib/auth/session.js`, `lib/auth/tokens.js`, `lib/auth/cookies.js`)
+- **Access Token (`rawreply_access_token`)**: Short-lived (15 minutes) HS256 JWT (`JWT_ACCESS_SECRET`), carrying `{ sub: userId, sid: sessionId, org: organizationId, rol: role, adm: isSuperAdmin }`, delivered via `HttpOnly`, `SameSite=Lax`, `Secure` (production) cookies.
+- **Refresh Token (`rawreply_refresh_token`)**: Cryptographically random 32-byte hex secret stored exclusively as a SHA-256 hash (`refresh_token_hash`) inside the `sessions` table with a 30-day TTL.
+- **Single-Use Rotation & Reuse Detection**: Every `/api/auth/refresh` call rotates the refresh token and invalidates the predecessor hash. Presentation of an expired or previously rotated token triggers immediate revocation of all active sessions for that user family.
+- **Edge Proxy & API Enforcement**:
+  - `proxy.js` validates JWT cookies at the edge across `/`, `/dashboard/:path*`, `/admin/:path*`, `/api/:path*`, and auth routes, attaching verified headers and redirecting unauthorized requests to `/login`.
+  - Every customer API handler calls `getCurrentSession(req)` to enforce valid session state and active `organizationId` membership; every `/api/admin/*` route enforces `requireSuperAdmin(req)` (`platform_role === 'super_admin'` or `SUPER_ADMIN_EMAIL`).
+  - Workspace RBAC roles in `organization_members`: `owner`, `admin`, and `member`.
+
+### Cryptographic Controls
+- **Token Encryption at Rest (`lib/crypto/encryption.js`)**: All Meta User Access Tokens, Instagram tokens, Facebook Page Access Tokens, and Microsoft OAuth tokens are encrypted with **AES-256-GCM** (`ENCRYPTION_SECRET` SHA-256 key) serialized as `ivHex:authTagHex:cipherHex`. Double-encryption and serialized JSON strings are explicitly rejected.
+- **Token Guard (`sanitizeAndValidateAccessToken` in `lib/meta/client.js`)**: Every outbound Meta request validates that the token is a trimmed, non-empty, decrypted string (never `iv:tag:cipher` hex or JSON).
+- **Webhook Authenticity (`verifyWebhookSignature` in `lib/meta/webhooks.js`)**: Rejects requests lacking valid `X-Hub-Signature-256` computed via HMAC-SHA256 (`META_APP_SECRET`) using constant-time `crypto.timingSafeEqual`.
+
+---
+
+## 4. Relational Data Model & Indexing Strategy (Neon PostgreSQL)
+
+Schema changes are strictly **additive-only** via sequential numbered migrations (`lib/db/migrations/001` through `014`) executed by `scripts/migrate.js` using `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`. Every tenant table isolates records using `organization_id VARCHAR(64)`.
+
+### Core Table Groups
+
+1. **Identity, Sessions & Workspaces (`001`, `002`, `007`, `008`)**
+   - `users` (`id`, `email UNIQUE`, `password_hash`, `platform_role`, `status`) — `idx_users_email`
+   - `organizations` (`id`, `name`, `slug UNIQUE`) — `idx_organizations_slug`
+   - `organization_members` (`organization_id`, `user_id`, `role`, `UNIQUE (organization_id, user_id)`) — `idx_org_members_org`, `idx_org_members_user`
+   - `invitations` (`token_hash UNIQUE`, `organization_id`, `email`, `role`, `expires_at`, `accepted_at`)
+   - `sessions` (`refresh_token_hash UNIQUE`, `user_id`, `active_organization_id`, `revoked_at`, `expires_at`) — `idx_sessions_refresh_token_hash`, `idx_sessions_user`
+   - `auth_tokens` (`token_hash UNIQUE`, `user_id`, `type`, `expires_at`, `used_at`)
+   - Legacy/extended parity tables in `007`: `user_credentials`, `otp_verifications`, `password_reset_tokens`, `user_sessions`, `organization_settings`.
+
+2. **Connected Social Accounts & Media (`003`, `005`, `006`, `009`, `010`)**
+   - `instagram_accounts`: Stores connected Instagram Professional (`platform = 'instagram'`) and Facebook Pages (`platform = 'facebook_page'` / `'facebook'`), supporting `id`, `organization_id`, `instagram_business_id`, `instagram_user_id`, `instagram_business_account_id`, `page_id`, `facebook_page_id`, `page_name`, `username`, `login_provider`, `encrypted_access_token`, `encrypted_page_token`, `webhook_subscription_status`, `status`, with `UNIQUE (organization_id, instagram_business_id)` and workspace slot limit of **4 connected accounts**.
+   - `instagram_media`: Caches recent Instagram posts/Reels and Facebook Page posts (`id`, `organization_id`, `account_id`, `media_id`, `media_type`, `caption`, `thumbnail_url`, `media_url`, `permalink`, `published_at`).
+
+3. **Automations, Logs & Execution Traces (`004`, `005`, `011`, `012`, `013`, `014`)**
+   - `automations`: `id`, `organization_id`, `instagram_account_id`, `account_id`, `platform`, `post_id`, `trigger_type` (`'any' | 'keyword'`), `trigger_keyword`, `trigger_keywords`, `keyword_match_type` (`'contains' | 'exact'`), `public_reply_enabled`, `public_reply_text`, `dm_enabled`, `dm_message_text`, `anti_spam_protection`, `safe_inbox_mode BOOLEAN DEFAULT true NOT NULL`, `status`.
+   - `automation_executions`: Per-trigger execution status (`public_reply_status`, `dm_status`, `status`, `step_failed`, `error_code`, `duration_ms`).
+   - `automation_logs` (`011`, `012`, `014`): Structured per-execution diagnostics and latency breakdown (`platform`, `trigger_type`, `status`, `step_failed`, `error_code`, `error_message`, `meta_delivery_lag_ms`, `db_lookup_ms`, `public_reply_ms`, `private_dm_ms`, `total_processing_ms`, `duration_ms`, `details JSONB`). Indexed by `idx_automation_logs_org`, `idx_automation_logs_platform`, `idx_automation_logs_status`, `idx_automation_logs_created (created_at DESC)`.
+
+4. **Comments, Messaging, Leads & Deduplication (`003`, `006`, `007`)**
+   - `comments`, `conversations`, `messages`, `instagram_comments`: Ephemeral comment history and DM thread tracking.
+   - `captured_leads`: Qualified leads **strictly requiring a valid normalized E.164 phone number**; prevents duplicate `(phone_number, source_post_id)` captures and tracks `exported_to_excel`.
+   - `webhook_events`: Durable webhook deduplication keyed by `dedup_key` (`comment_id` or `msg_<mid>`).
+
+5. **Viral Queue & Governance (`002`, `003`, `007`, `014`)**
+   - `webhook_queue`: `id UUID PRIMARY KEY`, `organization_id VARCHAR(64)`, `instagram_account_id`, `comment_id TEXT UNIQUE`, `payload JSONB`, `status` (`'pending' | 'processing' | 'completed' | 'failed' | 'expired'`), `attempts INT`, `next_attempt_at TIMESTAMPTZ`, `comment_created_at TIMESTAMPTZ`, `last_error TEXT`, `created_at TIMESTAMPTZ`. Composite index `idx_webhook_queue_pending (status, next_attempt_at, instagram_account_id)` powers lock-free multi-worker claiming via `FOR UPDATE OF q SKIP LOCKED`.
+   - `system_errors`, `login_events`, `system_audit_logs`, `audit_logs`, `admin_actions`, `subscriptions`, `lead_export_logs`, `data_deletion_requests`.
 
 ```mermaid
 erDiagram
-    users ||--o{ organization_members : has
-    organizations ||--o{ organization_members : contains
-    users ||--o{ sessions : authenticates
-    organizations ||--o{ instagram_accounts : owns
+    users ||--o{ organization_members : belongs_to
+    organizations ||--o{ organization_members : has
+    users ||--o{ sessions : owns
+    organizations ||--o{ instagram_accounts : connects
     organizations ||--o{ instagram_media : caches
-    organizations ||--o{ automations : configures
-    automations ||--o{ automation_executions : logs
-    organizations ||--o{ comments : archives
-    organizations ||--o{ captured_leads : collects
+    organizations ||--o{ automations : defines
+    automations ||--o{ automation_executions : records
+    automations ||--o{ automation_logs : traces
+    organizations ||--o{ webhook_queue : buffers
+    organizations ||--o{ captured_leads : qualifies
     organizations ||--o{ webhook_events : deduplicates
-    organizations ||--o{ system_errors : tracks
-
-    users {
-        string id PK
-        string email UK
-        string password_hash
-        string name
-        string platform_role "customer | super_admin"
-        timestamp created_at
-    }
-
-    organizations {
-        string id PK
-        string name
-        string slug UK
-        string plan "free | pro | enterprise"
-        timestamp created_at
-    }
-
-    organization_members {
-        string id PK
-        string organization_id FK
-        string user_id FK
-        string role "owner | admin | member"
-        timestamp created_at
-    }
-
-    sessions {
-        string id PK
-        string user_id FK
-        string token_hash UK "SHA-256 hash of refresh token"
-        timestamp expires_at
-        boolean is_revoked
-        timestamp created_at
-    }
-
-    instagram_accounts {
-        string id PK
-        string organization_id FK
-        string platform "instagram | facebook_page | facebook"
-        string instagram_business_id
-        string page_id
-        string page_name
-        string username
-        string name
-        string profile_picture_url
-        string account_type "BUSINESS | CREATOR | PAGE"
-        text access_token "AES-256-GCM encrypted"
-        text page_token "AES-256-GCM encrypted"
-        timestamp token_expires_at
-        string status "connected | disconnected | error"
-        timestamp connected_at
-    }
-
-    instagram_media {
-        string id PK "e.g. med_1784... or raw ID"
-        string organization_id FK
-        string account_id FK
-        string caption
-        string media_type "IMAGE | VIDEO | CAROUSEL_ALBUM"
-        string media_url
-        string thumbnail_url
-        string permalink
-        int like_count
-        int comments_count
-        timestamp published_at
-        timestamp synced_at
-    }
-
-    automations {
-        string id PK
-        string organization_id FK
-        string instagram_account_id FK
-        string post_id
-        string name
-        string status "active | paused"
-        string trigger_type "any | keyword"
-        jsonb trigger_keywords "array of strings"
-        string keyword_match_type "contains | exact"
-        boolean public_reply_enabled
-        string public_reply_text
-        boolean dm_enabled
-        string dm_message_text
-        boolean anti_spam_protection "Synced with safe_inbox_mode (default true)"
-        boolean safe_inbox_mode "2-step opener -> link delivery (default true)"
-        timestamp created_at
-    }
-
-    automation_logs {
-        string id PK
-        string organization_id FK
-        string automation_id FK
-        string platform
-        string trigger_type "comment | dm"
-        string status "success | partial_error | failed | queued"
-        string step_failed
-        string error_code
-        int meta_delivery_lag_ms
-        int db_lookup_ms
-        int public_reply_ms
-        int private_dm_ms
-        int total_processing_ms
-        jsonb details
-        timestamp created_at
-    }
-
-    webhook_queue {
-        uuid id PK
-        string organization_id FK "VARCHAR(64) matching organizations.id"
-        string instagram_account_id
-        string comment_id UK
-        jsonb payload
-        string status "pending | processing | completed | failed | expired"
-        int attempts
-        timestamp next_attempt_at
-        timestamp comment_created_at
-        string last_error
-        timestamp created_at
-    }
-
-    automation_executions {
-        string id PK
-        string automation_id FK
-        string organization_id FK
-        string comment_id
-        string commenter_id
-        string commenter_username
-        string trigger_text
-        boolean public_reply_sent
-        boolean dm_sent
-        string status "completed | failed"
-        text error_message
-        timestamp executed_at
-    }
-
-    comments {
-        string id PK "Meta comment ID"
-        string organization_id FK
-        string account_id FK
-        string post_id
-        string commenter_id
-        string commenter_username
-        string text
-        timestamp commented_at
-    }
-
-    captured_leads {
-        string id PK
-        string organization_id FK
-        string instagram_account_id FK
-        string automation_id FK
-        string post_id
-        string commenter_id
-        string commenter_username
-        string phone_number "E.164 formatted"
-        jsonb qualification_answers
-        boolean exported_to_excel
-        timestamp created_at
-    }
-
-    webhook_events {
-        string id PK
-        string dedup_key UK "comment_id or mid"
-        string event_type
-        jsonb payload
-        string status "processed | duplicate | failed"
-        timestamp received_at
-    }
-
-    system_errors {
-        string id PK
-        string organization_id FK
-        string category "META_API | WEBHOOK | EXCEL | AUTH"
-        string severity "info | warning | error | critical"
-        string message
-        jsonb metadata
-        timestamp created_at
-    }
+    organizations ||--o{ system_errors : logs
 ```
 
 ---
 
-## 7. UI STATES & INTERACTION PATTERNS
+## 5. Meta OAuth & Tri-Channel Popup Lifecycle
 
-### 1. Popup OAuth Flow Lifecycle
-```
-User clicks "Continue with Instagram"               User clicks "Continue with Facebook"
-            │                                                      │
-            ▼                                                      ▼
-Popup: /api/auth/meta/authorize?platform=instagram   Popup: /api/auth/meta/authorize?platform=facebook
-            │                                                      │
-            ▼                                                      ▼
-Meta Unified Login (prompt=login, config_id)         Meta Facebook OAuth (/api/auth/facebook/callback)
-            │                                                      │
-            ▼                                                      ▼
-Callback: /api/auth/meta/callback                    Callback: /api/auth/facebook/callback
-            │                                                      │
-            └──────────────────────────┬───────────────────────────┘
-                                       │
-                                       ▼
-                     Validates HMAC-signed state token
-                   (Immune to cross-site cookie drops)
-                                       │
-                                       ▼
-                     Exchanges code & upserts account in Neon
-                   (platform: 'instagram' or 'facebook_page')
-                                       │
-                                       ▼
-                 Callback executes tri-channel completion:
-                 1. BroadcastChannel('rawreply_oauth').postMessage(...)
-                 2. localStorage.setItem('rawreply_oauth_complete', ...)
-                 3. window.opener?.postMessage({ type: 'META_OAUTH_COMPLETE' }, '*')
-                 4. window.close() (immediate & timer; no /dashboard redirect)
-                                       │
-                                       ▼
-                 Parent window (accounts-client / overview)
-                 Listener catches BroadcastChannel, localStorage, or postMessage:
-                 1. Actively closes popupRef.current?.close()
-                 2. Displays green success banner
-                 3. Calls refreshOverview() & fetchMedia()
-                 4. Re-hydrates UI in-place (keeps user on dashboard tab)
-```
+### Dual Login Flows
+1. **Instagram Professional (`GET /api/auth/meta/authorize?platform=instagram&popup=1` -> `/api/auth/meta/callback`)**:
+   - Launches Meta Unified Login dialog (`https://www.facebook.com/dialog/oauth` with `config_id`, `prompt=login`, `override_default_response_type=true`, `display=popup`) or accepts IGAA/IGQ & EAA tokens.
+   - Token exchange (`exchangeCodeForUserToken`) attempts unified code exchange without `redirect_uri` first, automatically retrying with `redirect_uri` if required, then upgrades via `exchangeForLongLivedToken` (`graph.instagram.com/access_token` for `IG*`, `graph.facebook.com/v21.0/oauth/access_token` for `EAA*`).
+   - Account discovery checks `graph.instagram.com/v21.0/me` (for `IG*`), `/me/assigned_instagram_accounts`, `/me/accounts`, `/me/assigned_pages`, and `/me/businesses`.
+   - Subscribes Instagram webhooks (`comments,messages`) and caches up to 24 posts/Reels into `instagram_media`.
+2. **Facebook Page (`GET /api/auth/meta/authorize?platform=facebook&popup=1` -> `/api/auth/facebook/callback` or `/api/auth/meta/callback`)**:
+   - Discovers Pages via `GET /me/accounts` (`fetchUserFacebookPages`), saves the Page with `platform: "facebook_page"` (`encrypted_page_token` + `encrypted_access_token`), and calls `POST https://graph.facebook.com/v21.0/{pageId}/subscribed_apps?subscribed_fields=feed,messages` using the decrypted **Page Access Token**.
 
-### 2. Loading, Portal Modal & Skeleton Patterns
-- Metric cards, media grids, and account lists display shimmering skeleton placeholders (`components/ui/skeleton.jsx`) during data fetching.
-- Refresh buttons animate with `animate-spin` on the `RefreshCw` icon.
-- **Portal Modal Blocking**: Interactive modals (such as Automation Builder & Quick Trigger) render via `createPortal(..., document.body)` in a full-viewport `fixed inset-0 z-[100]` backdrop, mark background containers `inert`, and lock `document.body.style.overflow = 'hidden'` so background clicks and scroll never leak through.
-
-### 3. Webhook Hot Path, Spillover Queue & 2-Step Safe Inbox Flow
-- **Sub-1.5s Hot Path (`app/api/webhooks/meta/route.js` -> `lib/meta/automation-runner.js`)**:
-  1. Constant-time `crypto.timingSafeEqual` HMAC-SHA256 verification (`X-Hub-Signature-256`).
-  2. Self-echo & self-comment filtering (`is_echo === true`, `senderId === recipientId`, or `commenterId` matching own account/page) + 5-minute in-memory deduplication (`comment_id` / `message.mid`).
-  3. 0ms `Map` hot cache (`lib/meta/runtime-cache.js`, 5m TTL, invalidated coherently on `/api/automations/**` and `/api/accounts/**` mutations), falling back to 1 Neon HTTP `JOIN` (`neon()`). Zero extra `GET` user profile calls—commenter display names are extracted directly from `value.from.name` / `value.from.username` and interpolated into `{name}` / `{username}`.
-  4. Hot-path Private DM dispatch (`await runPrivateDm()`) completes in ~1.5–2.7s (`keepalive: true`, `AbortSignal.timeout(4500)`).
-  5. Post-response `after()` / `try-catch` executes `runPublicReply()` (`POST /{comment_id}/replies`, preventing Meta's slow ~9s reply latency from blocking `Server Total`) followed by isolated persistence of `webhook_events`, `comments`, `automation_executions`, `automation_logs` (recording both `private_dm_ms` and `public_reply_ms` alongside `total_processing_ms`), and `captured_leads`.
-- **Hybrid Fast-Path + Spillover Queue (`app/api/cron/drain-queue/route.js`)**:
-  - Tracks a rolling 60-minute per-account private-reply count (`700/hr` threshold). Under `700/hr`, executes in ~1s (spilling into `webhook_queue` on rate-limit codes `4`, `17`, `32`, `613`, `80002`); at or above `700/hr`, enqueues (`status = 'pending'`, `ON CONFLICT (comment_id) DO NOTHING`) and returns `200 OK` immediately.
-  - Scheduled daily in `vercel.json` (`0 3 * * *`) and triggerable per-minute via external schedulers (`CRON_SECRET`-authenticated): expires items older than `6 days 23 hours` (`'expired'`), claims up to **11 items per `instagram_account_id` per run** using `FOR UPDATE OF q SKIP LOCKED`, and retries transient failures up to 3 attempts with exponential backoff.
-- **2-Step "Safe Inbox" DM Flow & Portal Modal Blocking**:
-  - When `safe_inbox_mode ?? anti_spam_protection ?? true` is enabled and a DM contains an external URL, RawReply strips the link from the initial `recipient: { comment_id }` Private Reply, sends a rotated `"Hey {name}! 👋 ..."` greeting + Quick Reply (`RAWREPLY_SEND_LINK:<automation_id>`)—or falls back automatically to plain-text `"Reply 'YES'"`—and delivers the full DM + `web_url` link button into the Primary Inbox when the user taps the button or replies `"yes"` / `"send"` / `"link"`.
-  - All builder modals mount via `createPortal(..., document.body)` at `z-[100]` with `inert` on the underlying dashboard container and locked `document.body.style.overflow`.
-- **Normalized Meta Graph API Fault Tolerance (`lib/meta/client.js`)**: Meta codes `190`, `10`, `200`, `4`, `17`, `32`, `613`, `80002`, and `1772111` normalize into structured badges with actionable remediation hints in `automation_logs` and a one-click OAuth "Reconnect" button for expired tokens.
+### Stateless HMAC State & Tri-Channel Popup Completion (`lib/meta/oauth-state.js`)
+- State tokens encode `{ organizationId, userId, platform, returnTo, popup, iat, exp, nonce }` signed with HMAC-SHA256 (`10m` TTL). Validating directly from the signed `state` query parameter avoids `401` errors caused by cross-site `SameSite` cookie drops.
+- OAuth callbacks return a self-closing HTML document (never redirecting `/dashboard` inside the popup) broadcasting `{ type: "META_OAUTH_COMPLETE", success, platform, username }` across:
+  1. `BroadcastChannel("rawreply_oauth")`
+  2. `localStorage.setItem("rawreply_oauth_complete", ...)`
+  3. `window.opener?.postMessage(..., "*")`
+- Parent dashboard tabs listen on all three channels, call `popupRef.current?.close()`, display status feedback, and refresh overview/media state in-place.
 
 ---
 
-## 8. DESIGN GOVERNANCE
+## 6. Fault-Isolated Real-Time Comment-to-DM Engine
 
-- **Single Source of Truth**: This document and `AGENTS.md` are the permanent specifications for RawReply design and engineering.
-- **Component Reuse**: Standardize all interactions around `components/ui/` primitives based on shadcn/ui.
-- **Mobile Validation**: Before submitting any frontend change, inspect the UI on a 390px viewport to guarantee zero horizontal overflow, comfortable 44px touch targets, and readable font sizes.
+### Webhook Ingestion & Routing (`app/api/webhooks/meta/route.js`, `lib/meta/webhooks.js`, `lib/meta/client.js`, `lib/meta/automation-runner.js`)
+1. **Payload Normalization (`normalizeWebhookEvents`)**:
+   - **Instagram (`object: "instagram"`)**: Extracts `commentId`, `parentId: val.parent_id || null`, `postId: val.media?.id || val.post_id`, `text: val.text || ""`, `commenterId`, `rawName`, `rawUsername`.
+   - **Facebook Page (`object: "page"`)**: Requires `change.field === "feed"`, `val.item === "comment"`, and `val.verb === "add"`. Extracts `accountId: entry.id`, `commentId`, `postId: val.post_id`, `text: val.message || ""`, `commenterId`, `commenterName`, and drops self-comments (`commenterId === entry.id`).
+   - **Direct Messages & Postbacks (`entry.messaging`)**: Drops echo loops (`message.is_echo === true` or `senderId === recipientId`) and normalizes `instagram_message`, `facebook_message`, `instagram_postback`, and `facebook_postback`.
+2. **Self-Healing Runtime Context (`resolveWebhookRuntimeContext`)**:
+   - Checks 5-minute `Map` cache keyed by `${accountId}:${platformGroup}`.
+   - Cache miss queries Neon HTTP `JOIN` (`instagram_accounts` + `automations`), falling back to `db.findAccountByAnyId` + `accountStore.listAllAccounts()` + `db.listAutomations`.
+   - If a warm cache hit matches zero eligible automations or zero keywords, forces a live DB refresh (`forceRefresh: true`) to defeat cross-instance stale caches.
+   - Cache is coherently invalidated via `invalidateAutomationCache` inside every `/api/automations/**` and `/api/accounts/**` mutation (`saveAccount`, `disconnectAccount`).
+3. **Flexible Platform & `post_id` Matching (`filterEligibleAutomations`)**:
+   - Treats `facebook` and `facebook_page` interchangeably.
+   - Matches `account_id` / `instagram_account_id` across `[id, instagramBusinessId, pageId, facebookPageId]`.
+   - Matches `post_id` across exact match or suffix match (`cleanPostId.endsWith('_' + cleanAutoPostId)` or `cleanAutoPostId.endsWith('_' + cleanPostId)`).
+4. **Concurrent Dispatch & Safe Execution**:
+   - Awaits `Promise.allSettled([runPrivateDm(), runPublicReply()])` directly inside the webhook request lifecycle before returning `200 EVENT_RECEIVED`.
+   - **Host Routing (`resolveGraphBaseUrl`)**: Routes `IG*` tokens to `https://graph.instagram.com/v21.0` and `EAA*` tokens to `https://graph.facebook.com/v21.0`, enforcing `AbortSignal.timeout(4500)` (`12000ms` for public comment replies) and `keepalive: true`.
+   - **Instagram Endpoints**:
+     - Public Reply: `POST /{parentId || commentId}/replies` (`replyToInstagramComment`) so nested replies target the top-level comment ID and avoid `Code 100 (subcode 33)`.
+     - Private DM: `POST /{target}/messages` (`sendInstagramPrivateReply`) ordering `["me", instagramAccountId]` for `IG*` tokens and `[instagramAccountId, pageId, "me"]` for `EAA*` tokens. Supports optional `quick_replies` (2-step Safe Inbox opener) with automatic immediate fallback to `{ recipient: { comment_id: commentId }, message: { text: finalDmText } }` on any 4xx error (`Code 100`, etc.), while never aborting target-ID fallbacks on `subcode 33` (`does not exist`).
+     - If Meta returns `Code 100` (`invalid for a private reply`) on a comment where the user already has an open 24h DM thread, automatically falls back to `sendInstagramDirectMessage` (`recipient: { id: commenterId }`).
+   - **Facebook Page Endpoints (Page Access Token `encrypted_page_token`)**:
+     - Public Reply: `POST https://graph.facebook.com/v21.0/{commentId}/comments` with `{ message: finalPublicReply }`.
+     - Private DM: `POST https://graph.facebook.com/v21.0/{pageId}/messages` with plain-text `{ recipient: { comment_id: commentId }, message: { text: finalDmText } }` (no Instagram `quick_replies`).
+   - **Post-Dispatch Deduplication**: Reads `isHotDedupSeen` before dispatching and calls `markHotDedup` only after execution completes, preventing failed lambdas from poisoning retries.
+
+---
+
+## 7. Viral Traffic Pacing & Hybrid Spillover Queue (`webhook_queue`)
+
+- **Rolling Per-Account Rate Tracker (`lib/meta/runtime-cache.js`)**: Records timestamps of successful Private Replies over a rolling 60-minute window against `HOURLY_PRIVATE_REPLY_BURST_THRESHOLD = 700` (safely below Meta's 750/hr automated ceiling).
+- **Spillover Conditions**:
+  1. Pre-dispatch burst check: If an account reaches `>= 700` private replies in the past 60 minutes, the event is immediately persisted into `webhook_queue` (`status = 'pending'`, `ON CONFLICT (comment_id) DO NOTHING`), logged with `errorCode = 'BURST_SPILLOVER'`, and acknowledged with `200 OK`.
+  2. Post-dispatch rate-limit resilience: Any upstream Meta rate-limit/transient error (`4`, `17`, `32`, `613`, `80002`, or HTTP `>= 500`) spills cleanly into `webhook_queue`.
+- **Fair Bulkhead Cron Drain (`GET /api/cron/drain-queue`)**:
+  - Secured by `CRON_SECRET` (`Bearer` or `x-cron-secret`); configured daily in `vercel.json` (`0 3 * * *`) for Vercel Hobby compatibility and callable every minute by an external scheduler.
+  - Marks items older than **6 days 23 hours** as `'expired'` (honoring Meta's strict 7-day Private Reply window).
+  - Claims up to **11 pending items per `instagram_account_id`** per run (max 110 total, `~660/hr` sustained per account) via `FOR UPDATE OF q SKIP LOCKED`, ensuring one viral account never starves other tenants.
+  - Retries up to **3 attempts** with exponential backoff before transitioning to `'failed'`.
+
+---
+
+## 8. Observability, Latency Telemetry & Error Taxonomy
+
+- **Step-by-Step Timing Metrics (`automation_logs` & UI Expandable Trace)**:
+  - `meta_delivery_lag_ms`: Delta between webhook arrival and Meta `comment.created_at`.
+  - `db_lookup_ms`: Cache or Neon `JOIN` resolution time (`cache_hit` boolean included).
+  - `private_dm_ms` & `public_reply_ms`: Independent execution timings of concurrent steps.
+  - `total_processing_ms`: End-to-end execution duration.
+- **Normalized Meta Error Taxonomy (`normalizeMetaError` in `lib/meta/client.js`)**:
+  - `190`: Token Expired / Revoked (`isTokenExpired`).
+  - `10` / `200` / `allow access to messages`: Permission or Messaging Disabled (`isPermissionError`).
+  - `100 (subcode 33)`: Wrong Graph object / missing comment moderation permission (`isWrongObjectOrEndpoint` when `"does not exist"`).
+  - `100 (invalid for a private reply)` / `1772111`: Ineligible comment, duplicate private reply, nested reply without 24h thread, or user privacy block.
+  - `4`, `17`, `32`, `613`, `80002`, HTTP `5xx`, `UPSTREAM_TIMEOUT`: Rate limit / transient faults triggering `webhook_queue` spillover.
+- **Diagnostics UI (`components/dashboard/automation-logs-section.jsx`)**: Displays Platform/Status filter pills, HTTP status + normalized error codes, exact Meta Graph API error traces, and remediation hints on `/dashboard` and `/dashboard/activity`.
+
+---
+
+## 9. Frontend Architecture, UI/UX Standards & Design Tokens
+
+### Mobile-First Viewport Hierarchy & Responsive Layout
+1. **Mobile (`390px` primary benchmark)**: Thumb-friendly `>= 44px` touch targets, 2-column media selector grid (`grid-cols-2 sm:grid-cols-3 lg:grid-cols-4`), card-based leads/logs views.
+2. **Tablet (`768px–1024px`)**, **Laptop (`1280px–1440px`)**, and **Desktop (`1600px+`)**: Collapsible sidebar navigation, searchable data tables, and side-by-side analytics.
+
+### Hydration & Modal Isolation Standards
+- **RSC + Client Boundaries**: Pages load initial state in Server Components and isolate hooks, popups, and forms inside `"use client"` components (`components/dashboard/*`, `components/admin/*`). Never import server DB/crypto modules into client bundles.
+- **Portal Modal Blocking**: Interactive builder/simulator overlays render via `createPortal(..., document.body)` in `fixed inset-0 z-[100]`, apply `inert` to the underlying dashboard container while open, and lock `document.body.style.overflow = "hidden"`.
+
+### Brand Tokens & Status Indicators
+- **Primary Brand Accent**: `#635BFF` (Hover `#5248E5`, Subdued `rgba(99, 91, 255, 0.1)`)
+- **Surfaces**: Background `#FFFFFF` / Dark `#0B0F19`, Canvas `#F8F9FC` / Dark `#0F172A`, Card `#FFFFFF` / Dark `#1E293B`
+- **Status Palette**: Connected `#16A34A`, Warning `#D97706`, Error `#DC2626`, Info `#2563EB`, Facebook `#1877F2`, Instagram `#f09433 -> #bc1888`
+- **Shared Primitives**: Standardized under `components/ui/` and `components/shared/` (shadcn/ui conventions).
