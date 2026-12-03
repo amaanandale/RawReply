@@ -9,11 +9,15 @@ import assert from "node:assert/strict";
 import { normalizeWebhookEvents } from "../lib/meta/webhooks.js";
 import {
   sendInstagramPrivateReply,
+  sendInstagramDirectMessage,
   replyToInstagramComment,
+  truncateToUtf8Bytes,
 } from "../lib/meta/client.js";
 import {
   setCachedWebhookContext,
   invalidateAutomationCache,
+  recordAccountPrivateReply,
+  HOURLY_PRIVATE_REPLY_BURST_THRESHOLD,
 } from "../lib/meta/runtime-cache.js";
 import { processIncomingComment } from "../lib/meta/automation-runner.js";
 import { db } from "../lib/db/client.js";
@@ -132,7 +136,7 @@ async function testInstagramQuickReply400PlainTextFallback() {
 
     assert.equal(result.usedTextFallback, true);
     assert.equal(result.messageId, "m_ig_fallback_ok");
-    console.log("PASS [1/3]: IGAA Private DM 400 quick_replies -> plain-text fallback");
+    console.log("PASS [1/5]: IGAA Private DM 400 quick_replies -> plain-text fallback");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -192,7 +196,7 @@ async function testInstagramNestedCommentParentReplyRouting() {
       `Nested Instagram comment reply must target parent_id endpoint, got ${calls[0].url}`
     );
     assert.equal(replyRes.id, "180099999_reply");
-    console.log("PASS [2/3]: Instagram nested comment (parent_id) -> /{parent_id}/replies routing");
+    console.log("PASS [2/5]: Instagram nested comment (parent_id) -> /{parent_id}/replies routing");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -358,7 +362,151 @@ async function testFacebookPageCommentMatchingAndRouting() {
     );
     assert.equal(dbStub.recorded.logs[0]?.status, "success");
 
-    console.log("PASS [3/3]: Facebook Page {page_id}_{post_id} matching & /{page_id}/messages + /{comment_id}/comments");
+    console.log("PASS [3/5]: Facebook Page {page_id}_{post_id} matching & /{page_id}/messages + /{comment_id}/comments");
+  } finally {
+    invalidateAutomationCache();
+    dbStub.restore();
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function testUtf8ByteTruncationAndTagStripping() {
+  // Multi-byte emoji (4 UTF-8 bytes each) + non-Latin characters totaling > 1,500 bytes
+  const emojiHeavyText = "🔥✨📩 مرحبا नमस्ते ".repeat(65);
+  assert.ok(Buffer.byteLength(emojiHeavyText, "utf8") > 1000, "Test fixture must exceed 1,000 UTF-8 bytes");
+
+  const truncated = truncateToUtf8Bytes(emojiHeavyText, 980);
+  const byteLen = Buffer.byteLength(truncated, "utf8");
+  assert.ok(byteLen > 0 && byteLen <= 980, `Expected <= 980 UTF-8 bytes, got ${byteLen}`);
+  assert.equal(truncated.includes("\uFFFD"), false, "Truncation must not split multi-byte UTF-8 characters");
+
+  // Also verify sendInstagramDirectMessage applies 980-byte limit & strips deprecated HUMAN_AGENT tags
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), body: JSON.parse(options.body || "{}") });
+    return createMockResponse(200, { recipient_id: "ig_user_55", message_id: "m_dm_utf8_ok" });
+  };
+
+  try {
+    await sendInstagramDirectMessage({
+      recipientId: "ig_user_55",
+      message: emojiHeavyText,
+      accessToken: "IGAA_valid_test_token_123",
+      tag: "HUMAN_AGENT",
+      messagingType: "MESSAGE_TAG",
+    });
+
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.tag, undefined, "Deprecated HUMAN_AGENT tag must be stripped");
+    assert.equal(calls[0].body.messaging_type, undefined, "messaging_type must be stripped");
+    const sentBytes = Buffer.byteLength(calls[0].body?.message?.text || "", "utf8");
+    assert.ok(sentBytes > 0 && sentBytes <= 980, `Outbound DM payload exceeded 980 bytes (${sentBytes})`);
+    console.log(`PASS [4/5]: UTF-8 emoji byte truncation (${byteLen} bytes <= 980) & legacy tag removal`);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function testLiveCommentsNoQueueAndAdIdTelemetry() {
+  const originalFetch = globalThis.fetch;
+  const calls = [];
+  const dbStub = stubDbNoop();
+  let enqueuedCount = 0;
+  db.enqueueWebhookQueueItem = async () => {
+    enqueuedCount++;
+    return { enqueued: true };
+  };
+
+  globalThis.fetch = async (url, options = {}) => {
+    calls.push({ url: String(url), body: options.body });
+    if (String(url).includes("/messages")) {
+      return createMockResponse(200, { recipient_id: "ig_live_1", message_id: "m_live_dm_ok" });
+    }
+    return createMockResponse(200, { id: "live_pub_ok" });
+  };
+
+  try {
+    const events = normalizeWebhookEvents({
+      object: "instagram",
+      entry: [
+        {
+          id: "17841400009999",
+          time: 1764700050,
+          changes: [
+            {
+              field: "live_comments",
+              value: {
+                id: "1800777_live_comment",
+                ad_id: "2385000999111",
+                text: "Send live link!",
+                media: { id: "1790000888" },
+                from: { id: "ig_viewer_9", username: "live_viewer", name: "Viewer" },
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.equal(events.length, 1);
+    assert.equal(events[0].data.isLiveComment, true, "live_comments field must set isLiveComment=true");
+    assert.equal(events[0].data.adId, "2385000999111", "ad_id must be preserved in normalized event");
+
+    // Push account above hourly burst threshold; live_comments MUST still execute immediately and NEVER queue
+    const accId = "17841400009999";
+    for (let i = 0; i < HOURLY_PRIVATE_REPLY_BURST_THRESHOLD; i++) {
+      recordAccountPrivateReply(accId);
+    }
+
+    invalidateAutomationCache();
+    setCachedWebhookContext(accId, "instagram", {
+      account: {
+        id: accId,
+        instagramBusinessId: accId,
+        organizationId: "org_verify",
+        platform: "instagram",
+        username: "livehost",
+        status: "connected",
+      },
+      effectiveToken: "IGAA_valid_live_token_123",
+      automations: [
+        {
+          id: "auto_live_1",
+          organization_id: "org_verify",
+          platform: "instagram",
+          account_id: accId,
+          instagram_account_id: accId,
+          post_id: "1790000888",
+          name: "Live Trigger",
+          status: "active",
+          trigger_type: "any",
+          public_reply_enabled: false,
+          dm_enabled: true,
+          dm_message_text: "Hey {name}! Sent live link.",
+        },
+      ],
+    });
+
+    const res = await processIncomingComment({
+      commentId: events[0].data.commentId,
+      parentId: events[0].data.parentId,
+      adId: events[0].data.adId,
+      isLiveComment: events[0].data.isLiveComment,
+      postId: events[0].data.postId,
+      text: events[0].data.text,
+      commenterId: events[0].data.from.id,
+      commenterName: events[0].data.from.rawName,
+      commenterUsername: events[0].data.from.rawUsername,
+      accountId: events[0].accountId,
+      platform: events[0].platform,
+    });
+
+    assert.equal(res.processed, 1, "live_comments must execute immediately even above hourly threshold");
+    assert.equal(enqueuedCount, 0, "live_comments must NEVER spill into webhook_queue");
+    assert.equal(dbStub.recorded.logs[0]?.details?.ad_id, "2385000999111");
+    assert.equal(dbStub.recorded.logs[0]?.details?.is_live_comment, true);
+    console.log("PASS [5/5]: live_comments fast-path non-queuing & ad_id telemetry");
   } finally {
     invalidateAutomationCache();
     dbStub.restore();
@@ -371,7 +519,9 @@ async function main() {
   await testInstagramQuickReply400PlainTextFallback();
   await testInstagramNestedCommentParentReplyRouting();
   await testFacebookPageCommentMatchingAndRouting();
-  console.log("ALL 3 VERIFICATION SCENARIOS PASSED.");
+  await testUtf8ByteTruncationAndTagStripping();
+  await testLiveCommentsNoQueueAndAdIdTelemetry();
+  console.log("ALL 5 VERIFICATION SCENARIOS PASSED.");
 }
 
 main().catch((err) => {

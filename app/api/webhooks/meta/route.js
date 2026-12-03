@@ -146,6 +146,8 @@ export async function POST(req) {
         await processIncomingComment({
           commentId: event.data?.commentId,
           parentId: event.data?.parentId || null,
+          adId: event.data?.adId || null,
+          isLiveComment: Boolean(event.data?.isLiveComment),
           postId: event.data?.postId,
           text: event.data?.text,
           commenterId: event.data?.from?.id,

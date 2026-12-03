@@ -37,10 +37,17 @@
   - On cache miss OR when a warm cache hit yields zero eligible automations / zero keyword matches, always fall back to live Neon DB (`forceRefresh: true` -> `findAccountByAnyId` + `listAutomations`).
   - Always invoke `invalidateAutomationCache(organizationId, accountId)` inside every `/api/automations/**` and `/api/accounts/**` mutation (including `accountStore.saveAccount` and `accountStore.disconnectAccount`).
 
-### 4. Business Rules & Lead Qualification
+### 4. Business Rules & Lead Qualification & Meta Edge-Case Invariants
 - **Phone-Only Lead Qualification**: Only commenters/DMers who submit a valid normalized phone number (`validateAndNormalizePhone`) qualify as leads in `captured_leads`. Never promote unqualified commenters into `captured_leads`.
 - **Lead Idempotence**: Same phone number + same `post_id` MUST never create duplicate `captured_leads` rows or duplicate Microsoft Excel exports.
-- **Meta Policy Compliance**: Private replies use `recipient: { comment_id }` within Meta's 7-day comment window; direct messages respect the 24-hour messaging window; `webhook_queue` expires stale items older than 6 days 23 hours.
+- **7 Meta Graph API Comment-to-DM Edge-Case Invariants**:
+  1. **Nested Sub-Comments**: Preserve `parentId: value.parent_id || null`; public replies target `POST /{parentId || commentId}/replies` (`Code 100 subcode 33` prevention), while Private DMs keep exact `recipient: { comment_id: commentId }`.
+  2. **Boosted Posts & Ads (`ad_id`) Deduplication**: Extract `adId: value.ad_id || null` into `automation_logs.details.ad_id` and enforce idempotency via `UNIQUE (automation_id, comment_id)` + post-dispatch in-memory deduplication.
+  3. **Live Comments (`live_comments`) Fast-Path Only**: Flag `isLiveComment: field === 'live_comments'` and NEVER enqueue `live_comments` into `webhook_queue` (Live comment replies expire immediately when the broadcast ends).
+  4. **7-Day Private Reply Expiry Guard**: Expire standard queued comments older than `6 days 23 hours` (`comment_created_at < NOW() - INTERVAL '6 days 23 hours'`) before invoking Meta.
+  5. **1,000-Byte UTF-8 DM Length Guard**: Always pass outbound DM text through `truncateToUtf8Bytes(text, 980)` (`Buffer.byteLength`, code-point safe) so multi-byte emojis and non-Latin text never hit Meta's 1,000-byte `Code 100` limit.
+  6. **No Deprecated Messenger Tags**: Strip legacy tags (such as `HUMAN_AGENT` / `messaging_type`) from outbound Instagram `/messages` payloads via `stripDeprecatedMessageTags`.
+  7. **60-Day Long-Lived Token Auto-Refresh**: Refresh tokens expiring within 10 days (or `token_expires_at IS NULL` older than 45 days) in `/api/cron/drain-queue` (`ig_refresh_token` for `IG*`, `fb_exchange_token` for `EAA*`), re-encrypt via `encryptToken`, update `token_expires_at`, and invalidate runtime cache.
 
 ### 5. Database, UI & Verification Standards
 - **Additive-Only SQL Migrations**: All migrations in `lib/db/migrations/` MUST be sequential and idempotent using `CREATE TABLE IF NOT EXISTS` and `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` with safe defaults. Never drop or break legacy columns; keep `safe_inbox_mode` and `anti_spam_protection` synchronized on writes.
