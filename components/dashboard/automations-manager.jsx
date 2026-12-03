@@ -76,6 +76,7 @@ export function AutomationsManager() {
   // Automations state
   const [automations, setAutomations] = React.useState([]);
   const [automationsLoading, setAutomationsLoading] = React.useState(false);
+  const [busyAutomationId, setBusyAutomationId] = React.useState(null);
   const [automationSearch, setAutomationSearch] = React.useState("");
   const [statusFilter, setStatusFilter] = React.useState("all"); // 'all' | 'active' | 'paused'
   const [platformFilter, setPlatformFilter] = React.useState("all"); // 'all' | 'instagram' | 'facebook'
@@ -215,11 +216,11 @@ export function AutomationsManager() {
   };
 
   // 1. Load Connected Social Accounts (Instagram + Facebook)
-  const fetchAccounts = React.useCallback(async () => {
+  const fetchAccounts = React.useCallback(async (signal = undefined) => {
     setAccountsLoading(true);
     try {
-      const res = await fetch("/api/accounts");
-      if (res.ok) {
+      const res = await fetch("/api/accounts", signal ? { signal } : undefined);
+      if (res.ok && !signal?.aborted) {
         const data = await res.json();
         const accs = data.accounts || [];
         setAccounts(accs);
@@ -228,21 +229,29 @@ export function AutomationsManager() {
         }
       }
     } catch (err) {
-      console.error("Failed to load accounts:", err);
+      if (err?.name !== "AbortError") {
+        console.error("Failed to load accounts:", err);
+      }
     } finally {
-      setAccountsLoading(false);
+      if (!signal?.aborted) {
+        setAccountsLoading(false);
+      }
     }
   }, [selectedAccountId]);
 
   React.useEffect(() => {
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetchAccounts();
+      fetchAccounts(controller.signal);
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [fetchAccounts]);
 
   // 2. Load Media / Posts for Selected Account
-  const fetchMedia = React.useCallback(async (accId, forceRefresh = false, cursor = null) => {
+  const fetchMedia = React.useCallback(async (accId, forceRefresh = false, cursor = null, signal = undefined) => {
     if (!accId) return;
     if (cursor) {
       setLoadingMore(true);
@@ -256,12 +265,14 @@ export function AutomationsManager() {
       if (forceRefresh) url += "&refresh=true";
       if (cursor) url += `&after=${encodeURIComponent(cursor)}`;
 
-      const res = await fetch(url);
+      const res = await fetch(url, signal ? { signal } : undefined);
       const json = await res.json();
 
       if (!res.ok) {
         throw new Error(json.error || "Failed to load posts.");
       }
+
+      if (signal?.aborted) return;
 
       if (cursor) {
         setMediaItems((prev) => [...prev, ...(json.media || [])]);
@@ -270,43 +281,59 @@ export function AutomationsManager() {
       }
       setMediaPaging(json.paging || null);
     } catch (err) {
-      setMediaError(err.message);
+      if (err?.name !== "AbortError") {
+        setMediaError(err.message);
+      }
     } finally {
-      setMediaLoading(false);
-      setLoadingMore(false);
+      if (!signal?.aborted) {
+        setMediaLoading(false);
+        setLoadingMore(false);
+      }
     }
   }, []);
 
   React.useEffect(() => {
     if (selectedAccountId) {
+      const controller = new AbortController();
       const timer = setTimeout(() => {
-        fetchMedia(selectedAccountId);
+        fetchMedia(selectedAccountId, false, null, controller.signal);
       }, 0);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
     }
   }, [selectedAccountId, fetchMedia]);
 
   // 3. Load Configured Automations
-  const fetchAutomations = React.useCallback(async () => {
+  const fetchAutomations = React.useCallback(async (signal = undefined) => {
     setAutomationsLoading(true);
     try {
-      const res = await fetch("/api/automations");
-      if (res.ok) {
+      const res = await fetch("/api/automations", signal ? { signal } : undefined);
+      if (res.ok && !signal?.aborted) {
         const json = await res.json();
         setAutomations(json.automations || []);
       }
     } catch (err) {
-      console.error("Failed to load automations:", err);
+      if (err?.name !== "AbortError") {
+        console.error("Failed to load automations:", err);
+      }
     } finally {
-      setAutomationsLoading(false);
+      if (!signal?.aborted) {
+        setAutomationsLoading(false);
+      }
     }
   }, []);
 
   React.useEffect(() => {
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetchAutomations();
+      fetchAutomations(controller.signal);
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [fetchAutomations]);
 
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId);
@@ -433,6 +460,7 @@ export function AutomationsManager() {
   // Submit Automation (Publish or Update)
   const handlePublishAutomation = async (e) => {
     if (e) e.preventDefault();
+    if (submitting) return;
     setFormError(null);
     setFormSuccess(null);
 
@@ -530,6 +558,8 @@ export function AutomationsManager() {
   // Toggle Status (Active / Paused)
   const handleToggleStatus = async (auto, e) => {
     if (e) e.stopPropagation();
+    if (busyAutomationId === auto.id) return;
+    setBusyAutomationId(auto.id);
     const newStatus = auto.status === "active" ? "paused" : "active";
     try {
       const res = await fetch(`/api/automations/${auto.id}`, {
@@ -544,14 +574,18 @@ export function AutomationsManager() {
       }
     } catch (err) {
       console.error("Failed to update status:", err);
+    } finally {
+      setBusyAutomationId(null);
     }
   };
 
   // Delete Automation
   const handleDeleteAutomation = async (id, name, e) => {
     if (e) e.stopPropagation();
+    if (busyAutomationId === id) return;
     if (!confirm(`Are you sure you want to delete the automation "${name}"?`)) return;
 
+    setBusyAutomationId(id);
     try {
       const res = await fetch(`/api/automations/${id}`, {
         method: "DELETE",
@@ -561,6 +595,8 @@ export function AutomationsManager() {
       }
     } catch (err) {
       console.error("Failed to delete automation:", err);
+    } finally {
+      setBusyAutomationId(null);
     }
   };
 
@@ -761,6 +797,7 @@ export function AutomationsManager() {
                 variant="ghost"
                 size="sm"
                 onClick={() => fetchMedia(selectedAccountId, true)}
+                disabled={mediaLoading}
                 className="text-xs h-7"
               >
                 Retry
@@ -805,6 +842,7 @@ export function AutomationsManager() {
                 variant="outline"
                 size="sm"
                 onClick={() => fetchMedia(selectedAccountId, true)}
+                disabled={mediaLoading}
                 className="mt-2 text-xs"
               >
                 <RefreshCw className="size-3.5 mr-1.5" />
@@ -1201,6 +1239,7 @@ export function AutomationsManager() {
                         variant="outline"
                         size="sm"
                         onClick={(e) => handleOpenHistory(auto, e)}
+                        disabled={historyLoading}
                         className="text-xs h-8"
                       >
                         <History className="size-3.5 mr-1" />
@@ -1211,6 +1250,7 @@ export function AutomationsManager() {
                         variant="outline"
                         size="sm"
                         onClick={(e) => handleToggleStatus(auto, e)}
+                        disabled={busyAutomationId === auto.id}
                         className={`text-xs h-8 ${
                           isActive
                             ? "text-amber-700 border-amber-500/30 hover:bg-amber-50"
@@ -1233,6 +1273,7 @@ export function AutomationsManager() {
                         variant="ghost"
                         size="sm"
                         onClick={(e) => handleDeleteAutomation(auto.id, auto.name, e)}
+                        disabled={busyAutomationId === auto.id}
                         className="text-xs h-8 px-2 text-destructive hover:bg-destructive/10"
                       >
                         <Trash2 className="size-3.5" />

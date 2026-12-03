@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function GET(req, { params }) {
   const session = await getCurrentSession(req);
@@ -34,7 +36,12 @@ export async function GET(req, { params }) {
       total: executions.length,
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: `/api/automations/${id}/executions`,
+      organizationId: session.organizationId,
+      safeMessage: "Failed to load automation executions.",
+    });
   }
 }
 

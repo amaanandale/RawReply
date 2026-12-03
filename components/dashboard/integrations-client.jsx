@@ -80,6 +80,7 @@ export function IntegrationsClient({ initialData }) {
   };
 
   const handleSelectWorkbook = async (wb) => {
+    if (loadingWorksheets) return;
     setSelectedWb(wb);
     setLoadingWorksheets(true);
     setModalError(null);
@@ -347,6 +348,7 @@ export function IntegrationsClient({ initialData }) {
                   size="sm"
                   variant="outline"
                   onClick={handleOpenWorkbookPicker}
+                  disabled={loadingWorkbooks}
                   className="flex-1 text-xs h-9 min-h-[44px] sm:min-h-[36px]"
                 >
                   <FolderOpen className="size-3.5 mr-1.5" />

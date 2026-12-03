@@ -8,6 +8,8 @@
 import assert from "node:assert/strict";
 import { normalizeWebhookEvents } from "../lib/meta/webhooks.js";
 import {
+  metaFetch,
+  MetaGraphError,
   sendInstagramPrivateReply,
   sendInstagramDirectMessage,
   replyToInstagramComment,
@@ -19,7 +21,13 @@ import {
   recordAccountPrivateReply,
   HOURLY_PRIVATE_REPLY_BURST_THRESHOLD,
 } from "../lib/meta/runtime-cache.js";
-import { processIncomingComment } from "../lib/meta/automation-runner.js";
+import {
+  processIncomingComment,
+  matchCommentKeywords,
+} from "../lib/meta/automation-runner.js";
+import { validateSafeMessageLinks, extractSafeFirstHttpUrl } from "../lib/validations/url.js";
+import { checkRateLimit } from "../lib/auth/rate-limiter.js";
+import { serverError } from "../lib/http/response.js";
 import { db } from "../lib/db/client.js";
 
 function createMockResponse(status, jsonBody) {
@@ -136,7 +144,7 @@ async function testInstagramQuickReply400PlainTextFallback() {
 
     assert.equal(result.usedTextFallback, true);
     assert.equal(result.messageId, "m_ig_fallback_ok");
-    console.log("PASS [1/5]: IGAA Private DM 400 quick_replies -> plain-text fallback");
+    console.log("PASS [1/7]: IGAA Private DM 400 quick_replies -> plain-text fallback");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -196,7 +204,7 @@ async function testInstagramNestedCommentParentReplyRouting() {
       `Nested Instagram comment reply must target parent_id endpoint, got ${calls[0].url}`
     );
     assert.equal(replyRes.id, "180099999_reply");
-    console.log("PASS [2/5]: Instagram nested comment (parent_id) -> /{parent_id}/replies routing");
+    console.log("PASS [2/7]: Instagram nested comment (parent_id) -> /{parent_id}/replies routing");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -362,7 +370,7 @@ async function testFacebookPageCommentMatchingAndRouting() {
     );
     assert.equal(dbStub.recorded.logs[0]?.status, "success");
 
-    console.log("PASS [3/5]: Facebook Page {page_id}_{post_id} matching & /{page_id}/messages + /{comment_id}/comments");
+    console.log("PASS [3/7]: Facebook Page {page_id}_{post_id} matching & /{page_id}/messages + /{comment_id}/comments");
   } finally {
     invalidateAutomationCache();
     dbStub.restore();
@@ -402,7 +410,7 @@ async function testUtf8ByteTruncationAndTagStripping() {
     assert.equal(calls[0].body.messaging_type, undefined, "messaging_type must be stripped");
     const sentBytes = Buffer.byteLength(calls[0].body?.message?.text || "", "utf8");
     assert.ok(sentBytes > 0 && sentBytes <= 980, `Outbound DM payload exceeded 980 bytes (${sentBytes})`);
-    console.log(`PASS [4/5]: UTF-8 emoji byte truncation (${byteLen} bytes <= 980) & legacy tag removal`);
+    console.log(`PASS [4/7]: UTF-8 emoji byte truncation (${byteLen} bytes <= 980) & legacy tag removal`);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -506,7 +514,7 @@ async function testLiveCommentsNoQueueAndAdIdTelemetry() {
     assert.equal(enqueuedCount, 0, "live_comments must NEVER spill into webhook_queue");
     assert.equal(dbStub.recorded.logs[0]?.details?.ad_id, "2385000999111");
     assert.equal(dbStub.recorded.logs[0]?.details?.is_live_comment, true);
-    console.log("PASS [5/5]: live_comments fast-path non-queuing & ad_id telemetry");
+    console.log("PASS [5/7]: live_comments fast-path non-queuing & ad_id telemetry");
   } finally {
     invalidateAutomationCache();
     dbStub.restore();
@@ -514,14 +522,93 @@ async function testLiveCommentsNoQueueAndAdIdTelemetry() {
   }
 }
 
+async function testMetaNonJson502GatewayHandling() {
+  const originalFetch = globalThis.fetch;
+
+  globalThis.fetch = async () => ({
+    ok: false,
+    status: 502,
+    text: async () => "<html><head><title>502 Bad Gateway</title></head><body><h1>502 Bad Gateway</h1></body></html>",
+  });
+
+  try {
+    let caught = null;
+    try {
+      await metaFetch("me/messages", {
+        method: "POST",
+        accessToken: "IGAA_valid_test_token_123",
+      });
+    } catch (err) {
+      caught = err;
+    }
+
+    assert.ok(caught instanceof MetaGraphError, "Non-JSON 502 must normalize to MetaGraphError");
+    assert.equal(caught.status, 502);
+    assert.equal(caught.isTransient, true, "502 non-JSON error must mark isTransient=true");
+    assert.ok(
+      caught.message.includes("non-JSON HTTP 502"),
+      `Expected non-JSON HTTP 502 diagnostic message, got: ${caught.message}`
+    );
+    console.log("PASS [6/7]: Meta non-JSON HTML 502 graceful MetaGraphError normalization");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+}
+
+async function testSecurityUrlRateLimitAndKeywordGuards() {
+  // 1. Safe URL validation
+  assert.equal(validateSafeMessageLinks("Check https://rawreply.vercel.app/pricing today").valid, true);
+  assert.equal(validateSafeMessageLinks("Click javascript:alert(1)").valid, false);
+  assert.equal(validateSafeMessageLinks("Open data:text/html,<script>alert(1)</script>").valid, false);
+  assert.equal(extractSafeFirstHttpUrl("javascript:alert(1) or https://example.com/ok"), "https://example.com/ok");
+
+  // 2. Sliding-window rate limiter check
+  const rlKey = `verify_rl_${Date.now()}`;
+  assert.equal(checkRateLimit(rlKey, 2, 60_000).allowed, true);
+  assert.equal(checkRateLimit(rlKey, 2, 60_000).allowed, true);
+  assert.equal(checkRateLimit(rlKey, 2, 60_000).allowed, false);
+
+  // 3. Empty / whitespace / emoji-only comment matching
+  assert.equal(matchCommentKeywords({ commentText: "   ", triggerType: "any" }).matched, true);
+  assert.equal(matchCommentKeywords({ commentText: "🔥", triggerType: "any" }).matched, true);
+  assert.equal(
+    matchCommentKeywords({ commentText: "   ", triggerType: "keyword", triggerKeywords: "price" }).matched,
+    false
+  );
+  assert.equal(
+    matchCommentKeywords({ commentText: "🔥", triggerType: "keyword", triggerKeywords: "🔥" }).matched,
+    true
+  );
+
+  // 4. Safe generic 500 error helper (no raw DB leakage)
+  const originalRecordSysErr = db.recordSystemError;
+  db.recordSystemError = async () => ({ id: "syserr_verify" });
+  try {
+    const res = serverError(new Error("password authentication failed for user neondb_owner"), {
+      endpoint: "/api/verify-test",
+      safeMessage: "Failed to load resource.",
+    });
+    assert.equal(res.status, 500);
+    const body = await res.json();
+    assert.equal(body.error, "Failed to load resource.");
+    assert.equal(body.error.includes("neondb_owner"), false);
+  } finally {
+    db.recordSystemError = originalRecordSysErr;
+  }
+
+  console.log("PASS [7/7]: URL link guard, rate limiter, emoji/whitespace keywords, & safe 500 response");
+}
+
 async function main() {
-  console.log("=== RawReply Comment-to-DM Verification Suite ===");
+  console.log("=== RawReply Production Readiness & Comment-to-DM Verification Suite ===");
   await testInstagramQuickReply400PlainTextFallback();
   await testInstagramNestedCommentParentReplyRouting();
   await testFacebookPageCommentMatchingAndRouting();
   await testUtf8ByteTruncationAndTagStripping();
   await testLiveCommentsNoQueueAndAdIdTelemetry();
-  console.log("ALL 5 VERIFICATION SCENARIOS PASSED.");
+  await testMetaNonJson502GatewayHandling();
+  await testSecurityUrlRateLimitAndKeywordGuards();
+  console.log("ALL 7 VERIFICATION SCENARIOS PASSED.");
 }
 
 main().catch((err) => {

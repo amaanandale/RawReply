@@ -3,6 +3,9 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { accountStore } from "@/lib/storage/account-store";
 import { invalidateAutomationCache } from "@/lib/meta/runtime-cache";
+import { validateSafeMessageLinks } from "@/lib/validations/url";
+import { badRequest, serverError, unauthorized } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function GET(req) {
   const session = await getCurrentSession(req);
@@ -78,8 +81,12 @@ export async function GET(req) {
       total: enriched.length,
     });
   } catch (err) {
-    console.error("[AutomationsAPI] Error listing automations:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/automations",
+      organizationId,
+      safeMessage: "Failed to load automations.",
+    });
   }
 }
 
@@ -147,10 +154,17 @@ export async function POST(req) {
     }
 
     if (dmEnabled && (!dmMessageText || !dmMessageText.trim())) {
-      return NextResponse.json(
-        { error: "Private DM message cannot be empty when enabled." },
-        { status: 400 }
-      );
+      return badRequest("Private DM message cannot be empty when enabled.");
+    }
+
+    if (publicReplyEnabled) {
+      const pubUrlCheck = validateSafeMessageLinks(publicReplyText);
+      if (!pubUrlCheck.valid) return badRequest(pubUrlCheck.error);
+    }
+
+    if (dmEnabled) {
+      const dmUrlCheck = validateSafeMessageLinks(dmMessageText);
+      if (!dmUrlCheck.valid) return badRequest(dmUrlCheck.error);
     }
 
     // Keyword validation if keyword trigger selected
@@ -218,8 +232,12 @@ export async function POST(req) {
       message: "Automation published successfully and is now active.",
     });
   } catch (err) {
-    console.error("[AutomationsAPI] Error creating automation:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/automations",
+      organizationId,
+      safeMessage: "Failed to create automation.",
+    });
   }
 }
 

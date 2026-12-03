@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { leadStore } from "@/lib/storage/lead-store";
 import { exportStore } from "@/lib/storage/export-store";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 import { integrationStore } from "@/lib/storage/integration-store";
 import { generateLeadsXlsx } from "@/lib/export/xlsx";
 import {
@@ -161,10 +163,12 @@ export async function POST(req) {
       exportedBy: session.user.name || "Team Member",
     });
 
-    return NextResponse.json(
-      { error: err.message || "Failed to export qualified leads" },
-      { status: 500 }
-    );
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/leads/export",
+      organizationId,
+      safeMessage: "Failed to export qualified leads.",
+    });
   }
 }
 

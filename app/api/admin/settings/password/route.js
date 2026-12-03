@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireSuperAdmin } from "@/lib/admin/auth";
 import { db } from "@/lib/db/client";
 import { hashPassword, comparePassword } from "@/lib/auth/password";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function POST(req) {
   const auth = await requireSuperAdmin(req);
@@ -53,7 +55,11 @@ export async function POST(req) {
       message: "Password updated successfully.",
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.AUTH,
+      endpoint: "/api/admin/settings/password",
+      safeMessage: "Failed to update password.",
+    });
   }
 }
 

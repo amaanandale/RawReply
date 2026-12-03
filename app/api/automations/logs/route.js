@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 /**
  * GET /api/automations/logs
@@ -39,6 +41,11 @@ export async function GET(req) {
       total: logs.length,
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/automations/logs",
+      organizationId,
+      safeMessage: "Failed to load automation logs.",
+    });
   }
 }

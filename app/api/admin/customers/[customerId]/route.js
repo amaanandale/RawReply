@@ -3,6 +3,8 @@ import { requireSuperAdmin } from "@/lib/admin/auth";
 import { db } from "@/lib/db/client";
 import { accountStore } from "@/lib/storage/account-store";
 import { leadStore } from "@/lib/storage/lead-store";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function GET(req, { params }) {
   const auth = await requireSuperAdmin(req);
@@ -98,6 +100,10 @@ export async function GET(req, { params }) {
       auditHistory: details.auditHistory || [],
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/admin/customers/[customerId]",
+      safeMessage: "Failed to load customer details.",
+    });
   }
 }

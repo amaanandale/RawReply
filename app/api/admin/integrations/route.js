@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { requireSuperAdmin } from "@/lib/admin/auth";
 import { accountStore } from "@/lib/storage/account-store";
 import { db } from "@/lib/db/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function GET(req) {
   const auth = await requireSuperAdmin(req);
@@ -9,52 +11,68 @@ export async function GET(req) {
 
   try {
     const rawAccounts = await accountStore.listAllAccounts();
-
-    // Enrich accounts with organization name, owner customer, and activity metadata
-    const enriched = await Promise.all(
-      rawAccounts.map(async (acc) => {
-        const isPlatform = acc.organizationId === "org_platform_super_admin";
-        let organizationName = isPlatform ? "Platform Control Plane" : "Unknown Workspace";
-        let customerName = isPlatform ? "Super Admin Platform" : "Unknown Customer";
-        let customerEmail = isPlatform ? "admin@rawreply.com" : "Unknown";
-        let customerId = null;
-
-        if (!isPlatform && acc.organizationId) {
-          const org = await db.findOrganizationById(acc.organizationId);
-          if (org) organizationName = org.name;
-
-          const members = await db.listOrganizationMembers(acc.organizationId).catch(() => []);
-          const owner = members.find((m) => m.role === "owner") || members[0];
-          if (owner) {
-            customerName = owner.name;
-            customerEmail = owner.email;
-            customerId = owner.user_id;
-          }
-        }
-
-        return {
-          id: acc.id,
-          instagramAccountId: acc.instagramBusinessId || acc.id,
-          username: acc.username,
-          name: acc.name,
-          accountType: acc.accountType || "BUSINESS",
-          status: acc.status || "connected",
-          organizationId: acc.organizationId,
-          isPlatformAccount: isPlatform,
-          organizationName,
-          customerId,
-          customerName,
-          customerEmail,
-          pageId: acc.pageId,
-          pageName: acc.pageName,
-          connectedAt: acc.connectedAt,
-          tokenExpiresAt: acc.tokenExpiresAt || null,
-          lastActivityAt: acc.lastActivityAt || acc.lastSyncedAt || acc.connectedAt,
-          lastWebhookAt: acc.lastWebhookAt || null,
-          lastError: acc.lastError || null,
-        };
-      })
+    const customerOrgIds = Array.from(
+      new Set(
+        rawAccounts
+          .map((a) => a.organizationId)
+          .filter((orgId) => orgId && orgId !== "org_platform_super_admin")
+      )
     );
+
+    const [allOrgs, allMembers] = await Promise.all([
+      db.listAllOrganizations({ limit: 500, offset: 0 }).catch(() => []),
+      db.listMembersForOrganizations(customerOrgIds).catch(() => []),
+    ]);
+
+    const orgNameById = new Map((allOrgs || []).map((o) => [o.id, o.name]));
+    const membersByOrg = new Map();
+    for (const member of allMembers) {
+      if (!membersByOrg.has(member.organization_id)) membersByOrg.set(member.organization_id, []);
+      membersByOrg.get(member.organization_id).push(member);
+    }
+
+    const enriched = rawAccounts.map((acc) => {
+      const isPlatform = acc.organizationId === "org_platform_super_admin";
+      let organizationName = isPlatform ? "Platform Control Plane" : "Unknown Workspace";
+      let customerName = isPlatform ? "Super Admin Platform" : "Unknown Customer";
+      let customerEmail = isPlatform ? "admin@rawreply.com" : "Unknown";
+      let customerId = null;
+
+      if (!isPlatform && acc.organizationId) {
+        if (orgNameById.has(acc.organizationId)) {
+          organizationName = orgNameById.get(acc.organizationId);
+        }
+        const members = membersByOrg.get(acc.organizationId) || [];
+        const owner = members.find((m) => m.role === "owner") || members[0];
+        if (owner) {
+          customerName = owner.name;
+          customerEmail = owner.email;
+          customerId = owner.user_id;
+        }
+      }
+
+      return {
+        id: acc.id,
+        instagramAccountId: acc.instagramBusinessId || acc.id,
+        username: acc.username,
+        name: acc.name,
+        accountType: acc.accountType || "BUSINESS",
+        status: acc.status || "connected",
+        organizationId: acc.organizationId,
+        isPlatformAccount: isPlatform,
+        organizationName,
+        customerId,
+        customerName,
+        customerEmail,
+        pageId: acc.pageId,
+        pageName: acc.pageName,
+        connectedAt: acc.connectedAt,
+        tokenExpiresAt: acc.tokenExpiresAt || null,
+        lastActivityAt: acc.lastActivityAt || acc.lastSyncedAt || acc.connectedAt,
+        lastWebhookAt: acc.lastWebhookAt || null,
+        lastError: acc.lastError || null,
+      };
+    });
 
     const platformAccounts = enriched.filter((a) => a.isPlatformAccount);
     const customerAccounts = enriched.filter((a) => !a.isPlatformAccount);
@@ -67,7 +85,11 @@ export async function GET(req) {
       total: enriched.length,
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/admin/integrations",
+      safeMessage: "Failed to load admin integrations.",
+    });
   }
 }
 
@@ -103,6 +125,10 @@ export async function DELETE(req) {
       message: "Account disconnected successfully.",
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/admin/integrations",
+      safeMessage: "Failed to disconnect integration.",
+    });
   }
 }

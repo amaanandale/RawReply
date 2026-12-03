@@ -4,6 +4,8 @@ import { processIncomingComment } from "@/lib/meta/automation-runner";
 import { isMetaRateLimitError, refreshMetaLongLivedToken } from "@/lib/meta/client";
 import { decryptToken, encryptToken } from "@/lib/crypto/encryption";
 import { invalidateAutomationCache } from "@/lib/meta/runtime-cache";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export const preferredRegion = "cle1";
 export const maxDuration = 60;
@@ -189,10 +191,10 @@ export async function GET(req) {
       durationMs: Date.now() - startedAt,
     });
   } catch (err) {
-    console.error("[CronDrainQueue] Worker error:", err.message);
-    return NextResponse.json(
-      { error: `Queue drain failed: ${err.message}` },
-      { status: 500 }
-    );
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/cron/drain-queue",
+      safeMessage: "Queue drain failed.",
+    });
   }
 }

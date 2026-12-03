@@ -196,30 +196,35 @@ export function AutomationLogsSection({ title = "Automation & Error Logs", descr
   }, [platformFilter, statusFilter]);
 
   React.useEffect(() => {
-    let ignore = false;
+    const controller = new AbortController();
     const timer = setTimeout(async () => {
+      setLoading(true);
       try {
         const params = new URLSearchParams();
         if (platformFilter !== "all") params.set("platform", platformFilter);
         if (statusFilter !== "all") params.set("status", statusFilter);
 
-        const res = await fetch(`/api/automations/logs?${params.toString()}`);
-        if (res.ok && !ignore) {
+        const res = await fetch(`/api/automations/logs?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (res.ok && !controller.signal.aborted) {
           const data = await res.json();
           setLogs(data.logs || []);
         }
       } catch (err) {
-        console.warn("[AutomationLogs] Fetch error:", err.message);
+        if (err?.name !== "AbortError") {
+          console.warn("[AutomationLogs] Fetch error:", err.message);
+        }
       } finally {
-        if (!ignore) {
+        if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
     }, 0);
 
     return () => {
-      ignore = true;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [platformFilter, statusFilter]);
 

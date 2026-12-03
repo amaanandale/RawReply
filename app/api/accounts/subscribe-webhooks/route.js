@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { accountStore } from "@/lib/storage/account-store";
 import { db } from "@/lib/db/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 import {
   subscribeInstagramAccountToWebhooks,
   subscribePageToWebhooks,
@@ -118,7 +120,11 @@ export async function POST(req) {
       results,
     });
   } catch (err) {
-    console.error("[SubscribeWebhooksAPI] Error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INSTAGRAM_WEBHOOK,
+      endpoint: "/api/accounts/subscribe-webhooks",
+      organizationId,
+      safeMessage: "Failed to verify webhook subscriptions.",
+    });
   }
 }

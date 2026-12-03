@@ -3,6 +3,8 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { accountStore } from "@/lib/storage/account-store";
 import { leadStore } from "@/lib/storage/lead-store";
 import { db } from "@/lib/db/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 /**
  * GET /api/dashboard/overview
@@ -50,10 +52,11 @@ export async function GET(req) {
       automations: (automations || []).slice(0, 5),
     });
   } catch (err) {
-    console.error("[API /api/dashboard/overview] Error:", err.message);
-    return NextResponse.json(
-      { error: `Failed to load dashboard overview: ${err.message}` },
-      { status: 500 }
-    );
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/dashboard/overview",
+      organizationId,
+      safeMessage: "Failed to load dashboard overview.",
+    });
   }
 }

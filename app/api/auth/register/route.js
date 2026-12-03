@@ -24,6 +24,15 @@ export async function POST(req) {
       );
     }
 
+    const normalizedEmail = validated.data.email.toLowerCase().trim();
+    const emailRateLimit = checkRateLimit(`register:email:${normalizedEmail}`, 5, 60 * 1000);
+    if (!emailRateLimit.allowed) {
+      return NextResponse.json(
+        { error: `Too many registration attempts for this email. Please wait ${emailRateLimit.resetInSeconds} seconds.` },
+        { status: 429, headers: { "Retry-After": String(emailRateLimit.resetInSeconds) } }
+      );
+    }
+
     const userAgent = req.headers.get("user-agent") || "";
     const result = await authService.register({
       ...validated.data,

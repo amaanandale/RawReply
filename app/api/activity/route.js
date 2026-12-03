@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
+import { badRequest, serverError, unauthorized } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 /**
  * GET /api/activity
@@ -12,10 +14,13 @@ import { db } from "@/lib/db/client";
 export async function GET(req) {
   const session = await getCurrentSession(req);
   if (!session || !session.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return unauthorized();
   }
 
   const organizationId = session.organizationId;
+  if (!organizationId) {
+    return badRequest("Organization context missing.");
+  }
   const userId = session.user.id;
 
   try {
@@ -86,7 +91,12 @@ export async function GET(req) {
       },
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/activity",
+      organizationId,
+      safeMessage: "Failed to load activity feed.",
+    });
   }
 }
 

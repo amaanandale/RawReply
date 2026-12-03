@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireSuperAdmin } from "@/lib/admin/auth";
 import { db } from "@/lib/db/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function GET(req) {
   const auth = await requireSuperAdmin(req);
@@ -19,17 +21,22 @@ export async function GET(req) {
       db.countAllOrganizations({ search, status }),
     ]);
 
-    const orgsWithDetails = await Promise.all(
-      orgs.map(async (org) => {
-        const members = await db.listOrganizationMembers(org.id);
-        const owner = members.find((m) => m.role === "owner") || members[0] || null;
-        return {
-          ...org,
-          memberCount: members.length,
-          owner: owner ? { id: owner.id, name: owner.name, email: owner.email } : null,
-        };
-      })
-    );
+    const allMembers = await db.listMembersForOrganizations(orgs.map((o) => o.id));
+    const membersByOrg = new Map();
+    for (const member of allMembers) {
+      if (!membersByOrg.has(member.organization_id)) membersByOrg.set(member.organization_id, []);
+      membersByOrg.get(member.organization_id).push(member);
+    }
+
+    const orgsWithDetails = orgs.map((org) => {
+      const members = membersByOrg.get(org.id) || [];
+      const owner = members.find((m) => m.role === "owner") || members[0] || null;
+      return {
+        ...org,
+        memberCount: members.length,
+        owner: owner ? { id: owner.user_id || owner.id, name: owner.name, email: owner.email } : null,
+      };
+    });
 
     return NextResponse.json({
       success: true,
@@ -42,7 +49,11 @@ export async function GET(req) {
       },
     });
   } catch (err) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/admin/organizations",
+      safeMessage: "Failed to load organizations.",
+    });
   }
 }
 

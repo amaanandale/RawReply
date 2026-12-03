@@ -34,6 +34,7 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
   const [actionMessage, setActionMessage] = React.useState(null);
   const [selectedFilter, setSelectedFilter] = React.useState("all");
   const popupRef = React.useRef(null);
+  const pollTimerRef = React.useRef(null);
   const lastProcessedRef = React.useRef(0);
 
   const errorParam = searchParams.get("error");
@@ -49,19 +50,21 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
 
   // If redirected back via connected=1 fallback, refresh accounts immediately
   React.useEffect(() => {
-    if (connectedParam === "1") {
-      fetch("/api/accounts")
-        .then((r) => r.ok ? r.json() : null)
-        .then((data) => {
-          if (data?.accounts) setAccounts(data.accounts);
-          setActionMessage({
-            type: "success",
-            text: "Instagram Account connected successfully!",
-          });
-        })
-        .catch(() => {});
-      router.replace("/dashboard/accounts");
-    }
+    if (connectedParam !== "1") return;
+    const controller = new AbortController();
+    fetch("/api/accounts", { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data?.accounts) setAccounts(data.accounts);
+        setActionMessage({
+          type: "success",
+          text: "Instagram Account connected successfully!",
+        });
+      })
+      .catch(() => {});
+    router.replace("/dashboard/accounts");
+    return () => controller.abort();
   }, [connectedParam, router]);
 
   async function handleSyncWebhooks(accountId) {
@@ -166,6 +169,10 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
     return () => {
       window.removeEventListener("message", handleOAuthMessage);
       window.removeEventListener("storage", handleStorage);
+      if (pollTimerRef.current) {
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
       if (channel) {
         try { channel.close(); } catch {}
       }
@@ -174,6 +181,10 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
 
   // Open OAuth in a popup window
   function handleConnectPopup(platform = "instagram") {
+    if (popupRef.current && !popupRef.current.closed) {
+      popupRef.current.focus();
+      return;
+    }
     const url = `/api/auth/meta/authorize?platform=${platform}&popup=1`;
     const popup = window.open(
       url,
@@ -182,13 +193,17 @@ export function AccountsClient({ initialAccounts, isConfigured = true }) {
     );
     popupRef.current = popup;
 
+    if (pollTimerRef.current) {
+      clearInterval(pollTimerRef.current);
+    }
     // Fallback: poll for popup close (if postMessage and storage fails)
-    const pollTimer = setInterval(() => {
+    pollTimerRef.current = setInterval(() => {
       if (popup && popup.closed) {
-        clearInterval(pollTimer);
+        clearInterval(pollTimerRef.current);
+        pollTimerRef.current = null;
         popupRef.current = null;
         fetch("/api/accounts")
-          .then((r) => r.ok ? r.json() : null)
+          .then((r) => (r.ok ? r.json() : null))
           .then((data) => { if (data?.accounts) setAccounts(data.accounts); })
           .catch(() => {});
         router.refresh();

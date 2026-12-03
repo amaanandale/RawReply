@@ -3,6 +3,9 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { db } from "@/lib/db/client";
 import { accountStore } from "@/lib/storage/account-store";
 import { invalidateAutomationCache } from "@/lib/meta/runtime-cache";
+import { validateSafeMessageLinks } from "@/lib/validations/url";
+import { badRequest, serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function GET(req, { params }) {
   const session = await getCurrentSession(req);
@@ -76,8 +79,12 @@ export async function GET(req, { params }) {
       executions,
     });
   } catch (err) {
-    console.error("[AutomationsDetailAPI] Error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: `/api/automations/${id}`,
+      organizationId: session.organizationId,
+      safeMessage: "Failed to load automation.",
+    });
   }
 }
 
@@ -108,9 +115,19 @@ export async function PATCH(req, { params }) {
     if (body.name !== undefined) updates.name = String(body.name).trim();
     if (body.status !== undefined) updates.status = body.status === "active" ? "active" : "paused";
     if (body.publicReplyEnabled !== undefined) updates.public_reply_enabled = Boolean(body.publicReplyEnabled);
-    if (body.publicReplyText !== undefined) updates.public_reply_text = String(body.publicReplyText).trim();
+    if (body.publicReplyText !== undefined) {
+      const trimmedPub = String(body.publicReplyText).trim();
+      const pubUrlCheck = validateSafeMessageLinks(trimmedPub);
+      if (!pubUrlCheck.valid) return badRequest(pubUrlCheck.error);
+      updates.public_reply_text = trimmedPub;
+    }
     if (body.dmEnabled !== undefined) updates.dm_enabled = Boolean(body.dmEnabled);
-    if (body.dmMessageText !== undefined) updates.dm_message_text = String(body.dmMessageText).trim();
+    if (body.dmMessageText !== undefined) {
+      const trimmedDm = String(body.dmMessageText).trim();
+      const dmUrlCheck = validateSafeMessageLinks(trimmedDm);
+      if (!dmUrlCheck.valid) return badRequest(dmUrlCheck.error);
+      updates.dm_message_text = trimmedDm;
+    }
     if (body.safeInboxMode !== undefined || body.antiSpamProtection !== undefined) {
       const enabled = Boolean(body.safeInboxMode ?? body.antiSpamProtection);
       updates.safe_inbox_mode = enabled;
@@ -137,8 +154,12 @@ export async function PATCH(req, { params }) {
       message: "Automation updated successfully.",
     });
   } catch (err) {
-    console.error("[AutomationsUpdateAPI] Error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: `/api/automations/${id}`,
+      organizationId: session.organizationId,
+      safeMessage: "Failed to update automation.",
+    });
   }
 }
 
@@ -174,8 +195,12 @@ export async function DELETE(req, { params }) {
       message: "Automation deleted successfully.",
     });
   } catch (err) {
-    console.error("[AutomationsDeleteAPI] Error:", err.message);
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: `/api/automations/${id}`,
+      organizationId: session.organizationId,
+      safeMessage: "Failed to delete automation.",
+    });
   }
 }
 

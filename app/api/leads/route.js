@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getCurrentSession } from "@/lib/auth/session";
 import { leadStore } from "@/lib/storage/lead-store";
 import { checkRateLimit, getClientIp } from "@/lib/auth/rate-limiter";
+import { badRequest, serverError, tooManyRequests, unauthorized } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 /**
  * GET /api/leads
@@ -10,7 +12,10 @@ import { checkRateLimit, getClientIp } from "@/lib/auth/rate-limiter";
 export async function GET(req) {
   const session = await getCurrentSession(req);
   if (!session || !session.user) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    return unauthorized();
+  }
+  if (!session.organizationId) {
+    return badRequest("No active workspace found.");
   }
 
   const { searchParams } = new URL(req.url);
@@ -46,43 +51,38 @@ export async function GET(req) {
       stats,
     });
   } catch (err) {
-    console.error("[API /api/leads GET] Error:", err.message);
-    return NextResponse.json(
-      { error: "Failed to retrieve qualified leads" },
-      { status: 500 }
-    );
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/leads",
+      organizationId: session.organizationId,
+      safeMessage: "Failed to retrieve qualified leads",
+    });
   }
 }
 
 /**
  * POST /api/leads
- * Creates or updates a qualified lead.
+ * Creates or updates a qualified lead for the authenticated organization.
  * ONLY individuals who provide a valid international mobile number become leads.
  */
 export async function POST(req) {
   const clientIp = getClientIp(req);
   const rateLimit = checkRateLimit(`lead_submit:${clientIp}`, 30, 60 * 1000);
   if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: "Too many lead submissions. Please wait." },
-      { status: 429 }
-    );
+    return tooManyRequests("Too many lead submissions. Please wait.", rateLimit.resetInSeconds);
   }
 
-  // Session authentication or server-to-server webhook key
   const session = await getCurrentSession(req);
-  let organizationId = session?.organizationId;
+  if (!session || !session.user) {
+    return unauthorized();
+  }
+
+  const organizationId = session.organizationId;
+  if (!organizationId) {
+    return badRequest("No active workspace found.");
+  }
 
   const body = await req.json().catch(() => ({}));
-
-  if (!organizationId) {
-    // If called internally by webhook DM runner, organizationId can be provided in trusted payload
-    if (body.organizationId) {
-      organizationId = body.organizationId;
-    } else {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-  }
 
   try {
     const result = await leadStore.createOrUpdateLead({
@@ -99,10 +99,17 @@ export async function POST(req) {
       { status: result.isNew ? 201 : 200 }
     );
   } catch (err) {
-    return NextResponse.json(
-      { error: err.message || "Failed to process lead qualification" },
-      { status: 400 }
-    );
+    const msg = String(err?.message || "");
+    const isValidationErr = msg.includes("Lead rejected") || msg.includes("required");
+    if (isValidationErr) {
+      return badRequest(msg);
+    }
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/leads",
+      organizationId,
+      safeMessage: "Failed to process lead qualification",
+    });
   }
 }
 

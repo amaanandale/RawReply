@@ -34,6 +34,8 @@ export function TeamClient() {
   const [inviteEmail, setInviteEmail] = React.useState("");
   const [inviteRole, setInviteRole] = React.useState("member");
   const [inviting, setInviting] = React.useState(false);
+  const [busyMemberId, setBusyMemberId] = React.useState(null);
+  const [busyInviteId, setBusyInviteId] = React.useState(null);
 
   const isOwner = currentRole === ROLES.OWNER;
   const isAdmin = currentRole === ROLES.ADMIN;
@@ -62,29 +64,31 @@ export function TeamClient() {
   }, []);
 
   React.useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
 
     async function fetchTeamData() {
       try {
         const [membersRes, invitesRes] = await Promise.all([
-          fetch("/api/organizations/members"),
-          fetch("/api/organizations/invitations"),
+          fetch("/api/organizations/members", { signal: controller.signal }),
+          fetch("/api/organizations/invitations", { signal: controller.signal }),
         ]);
 
-        if (!active) return;
+        if (controller.signal.aborted) return;
 
         if (membersRes.ok) {
           const data = await membersRes.json();
-          if (active) setMembers(data.members || []);
+          if (!controller.signal.aborted) setMembers(data.members || []);
         }
         if (invitesRes.ok) {
           const data = await invitesRes.json();
-          if (active) setInvitations(data.invitations || []);
+          if (!controller.signal.aborted) setInvitations(data.invitations || []);
         }
       } catch (err) {
-        console.error("Failed to load team data:", err);
+        if (err?.name !== "AbortError") {
+          console.error("Failed to load team data:", err);
+        }
       } finally {
-        if (active) {
+        if (!controller.signal.aborted) {
           setLoading(false);
         }
       }
@@ -93,12 +97,13 @@ export function TeamClient() {
     fetchTeamData();
 
     return () => {
-      active = false;
+      controller.abort();
     };
   }, []);
 
   const handleSendInvite = async (e) => {
     e.preventDefault();
+    if (inviting) return;
     setActionError("");
     setActionSuccess("");
     setInviting(true);
@@ -128,8 +133,10 @@ export function TeamClient() {
   };
 
   const handleRoleChange = async (targetUserId, newRole) => {
+    if (busyMemberId === targetUserId) return;
     setActionError("");
     setActionSuccess("");
+    setBusyMemberId(targetUserId);
     try {
       const res = await fetch("/api/organizations/members/role", {
         method: "POST",
@@ -144,15 +151,19 @@ export function TeamClient() {
       await loadData();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setBusyMemberId(null);
     }
   };
 
   const handleRemoveMember = async (targetUserId, targetName) => {
+    if (busyMemberId === targetUserId) return;
     if (!confirm(`Are you sure you want to remove ${targetName} from this organization?`)) {
       return;
     }
     setActionError("");
     setActionSuccess("");
+    setBusyMemberId(targetUserId);
     try {
       const res = await fetch("/api/organizations/members/remove", {
         method: "POST",
@@ -167,12 +178,16 @@ export function TeamClient() {
       await loadData();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setBusyMemberId(null);
     }
   };
 
   const handleCancelInvite = async (invitationId) => {
+    if (busyInviteId === invitationId) return;
     setActionError("");
     setActionSuccess("");
+    setBusyInviteId(invitationId);
     try {
       const res = await fetch("/api/organizations/invitations/cancel", {
         method: "POST",
@@ -187,6 +202,8 @@ export function TeamClient() {
       await loadData();
     } catch (err) {
       setActionError(err.message);
+    } finally {
+      setBusyInviteId(null);
     }
   };
 
@@ -286,7 +303,8 @@ export function TeamClient() {
                         <select
                           value={member.role}
                           onChange={(e) => handleRoleChange(member.user_id, e.target.value)}
-                          className="text-xs rounded border border-input bg-background px-2 py-1 focus:ring-1 focus:ring-primary-accent"
+                          disabled={busyMemberId === member.user_id}
+                          className="text-xs rounded border border-input bg-background px-2 py-1 focus:ring-1 focus:ring-primary-accent disabled:opacity-60"
                         >
                           <option value="owner">Owner</option>
                           <option value="admin">Admin</option>
@@ -309,6 +327,7 @@ export function TeamClient() {
                           variant="ghost"
                           size="icon-sm"
                           onClick={() => handleRemoveMember(member.user_id, member.name)}
+                          disabled={busyMemberId === member.user_id}
                           className="text-muted-foreground hover:text-destructive"
                           title="Remove member"
                         >
@@ -361,6 +380,7 @@ export function TeamClient() {
                         variant="ghost"
                         size="sm"
                         onClick={() => handleCancelInvite(inv.id)}
+                        disabled={busyInviteId === inv.id}
                         className="text-destructive hover:text-destructive text-xs h-7 px-2"
                       >
                         Cancel

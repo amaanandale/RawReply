@@ -3,6 +3,8 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { accountStore } from "@/lib/storage/account-store";
 import { db } from "@/lib/db/client";
 import { fetchInstagramMedia, fetchFacebookPagePosts, MetaGraphError } from "@/lib/meta/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 export async function GET(req) {
   let session = null;
@@ -28,23 +30,30 @@ export async function GET(req) {
   }
 
   try {
-    // 1. Find account belonging to user's workspace
-    const accounts = await accountStore.listAccounts(organizationId);
+    // 1. Find account belonging exclusively to user's workspace (or any workspace for verified Super Admin)
+    const accounts = organizationId ? await accountStore.listAccounts(organizationId) : [];
     let account = accounts.find(
-      (a) => a.id === accountId || a.instagramBusinessId === accountId
+      (a) =>
+        a.id === accountId ||
+        a.instagramBusinessId === accountId ||
+        a.pageId === accountId ||
+        a.facebookPageId === accountId
     );
 
-    // If not found in active org, look across user's authorized workspaces
-    if (!account && accountId) {
+    if (!account && accountId && session.isSuperAdmin) {
       const allAccounts = await accountStore.listAllAccounts();
       account = allAccounts.find(
-        (a) => a.id === accountId || a.instagramBusinessId === accountId
+        (a) =>
+          a.id === accountId ||
+          a.instagramBusinessId === accountId ||
+          a.pageId === accountId ||
+          a.facebookPageId === accountId
       );
     }
 
     if (!account) {
       return NextResponse.json(
-        { error: "Instagram account not found in current workspace." },
+        { error: "Social account not found in current workspace." },
         { status: 404 }
       );
     }
@@ -143,7 +152,12 @@ export async function GET(req) {
       );
     }
 
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/instagram/media",
+      organizationId,
+      safeMessage: "Failed to load account media.",
+    });
   }
 }
 

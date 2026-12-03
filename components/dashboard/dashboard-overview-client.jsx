@@ -94,18 +94,22 @@ export function DashboardOverviewClient({ initialOverviewData }) {
   }, []);
 
   // Fetch updated overview data from backend
-  const refreshOverview = React.useCallback(async () => {
+  const refreshOverview = React.useCallback(async (signal = undefined) => {
     setRefreshing(true);
     try {
-      const res = await fetch("/api/dashboard/overview");
-      if (res.ok) {
+      const res = await fetch("/api/dashboard/overview", signal ? { signal } : undefined);
+      if (res.ok && !signal?.aborted) {
         const json = await res.json();
         setOverview(json);
       }
     } catch (err) {
-      console.error("[DashboardOverview] Refresh error:", err);
+      if (err?.name !== "AbortError") {
+        console.error("[DashboardOverview] Refresh error:", err);
+      }
     } finally {
-      setRefreshing(false);
+      if (!signal?.aborted) {
+        setRefreshing(false);
+      }
     }
   }, []);
 
@@ -201,40 +205,54 @@ export function DashboardOverviewClient({ initialOverviewData }) {
 
   // Always hydrate latest live data on mount and when arriving from OAuth redirect
   React.useEffect(() => {
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      refreshOverview();
+      refreshOverview(controller.signal);
     }, 0);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [refreshOverview]);
 
   // Fetch Instagram posts & Reels when an account is connected
-  const fetchMedia = React.useCallback(async (accountId, force = false) => {
+  const fetchMedia = React.useCallback(async (accountId, force = false, signal = undefined) => {
     if (!accountId) return;
     setMediaLoading(true);
     setMediaError(null);
     try {
       const url = `/api/instagram/media?accountId=${encodeURIComponent(accountId)}&limit=18${force ? "&refresh=true" : ""}`;
-      const res = await fetch(url);
+      const res = await fetch(url, signal ? { signal } : undefined);
       const json = await res.json();
       if (!res.ok) {
         throw new Error(json.error || "Failed to load Instagram media");
       }
-      setMedia(json.media || []);
+      if (!signal?.aborted) {
+        setMedia(json.media || []);
+      }
     } catch (err) {
-      console.warn("[DashboardOverview] Media fetch note:", err.message);
-      setMediaError(err.message);
+      if (err?.name !== "AbortError") {
+        console.warn("[DashboardOverview] Media fetch note:", err.message);
+        setMediaError(err.message);
+      }
     } finally {
-      setMediaLoading(false);
+      if (!signal?.aborted) {
+        setMediaLoading(false);
+      }
     }
   }, []);
 
   // Auto-fetch media when connected account is available
   React.useEffect(() => {
     if (primaryAccount?.id) {
+      const controller = new AbortController();
       const timer = setTimeout(() => {
-        fetchMedia(primaryAccount.id);
+        fetchMedia(primaryAccount.id, false, controller.signal);
       }, 0);
-      return () => clearTimeout(timer);
+      return () => {
+        clearTimeout(timer);
+        controller.abort();
+      };
     } else {
       const timer = setTimeout(() => {
         setMedia([]);
@@ -293,7 +311,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
   // Save Quick Automation
   const handleSaveAutomation = async (e) => {
     e.preventDefault();
-    if (!selectedPost || !primaryAccount) return;
+    if (savingAuto || !selectedPost || !primaryAccount) return;
 
     setSavingAuto(true);
     setAutoSaveError(null);
@@ -740,6 +758,7 @@ export function DashboardOverviewClient({ initialOverviewData }) {
                 variant="outline"
                 size="sm"
                 onClick={() => fetchMedia(primaryAccount.id, true)}
+                disabled={mediaLoading}
                 className="mt-2 text-xs"
               >
                 <RefreshCw className="size-3 mr-1.5" />

@@ -3,6 +3,8 @@ import { getCurrentSession } from "@/lib/auth/session";
 import { PERMISSIONS, hasPermission } from "@/lib/auth/permissions";
 import { accountStore } from "@/lib/storage/account-store";
 import { unsubscribePageFromWebhooks } from "@/lib/meta/client";
+import { serverError } from "@/lib/http/response";
+import { ERROR_CATEGORIES } from "@/lib/monitoring/error-logger";
 
 async function resolveSessionContext(req) {
   const session = await getCurrentSession(req);
@@ -92,10 +94,12 @@ export async function POST(req) {
       message: "Account disconnected successfully",
     });
   } catch (err) {
-    return NextResponse.json(
-      { error: `Disconnect failed: ${err.message}` },
-      { status: 500 }
-    );
+    return serverError(err, {
+      category: ERROR_CATEGORIES.INTERNAL,
+      endpoint: "/api/accounts/disconnect",
+      organizationId,
+      safeMessage: "Failed to disconnect account.",
+    });
   }
 }
 

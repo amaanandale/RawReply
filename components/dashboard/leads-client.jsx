@@ -73,6 +73,8 @@ export function LeadsClient({ initialData, initialStats }) {
   const [isExportModalOpen, setIsExportModalOpen] = React.useState(false);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = React.useState(false);
   const [exportHistory, setExportHistory] = React.useState([]);
+  const [historyLoading, setHistoryLoading] = React.useState(false);
+  const [updatingLeadId, setUpdatingLeadId] = React.useState(null);
   const [exportLoading, setExportLoading] = React.useState(false);
   const [exportMessage, setExportMessage] = React.useState(null);
   const [copiedPhone, setCopiedPhone] = React.useState(null);
@@ -82,7 +84,7 @@ export function LeadsClient({ initialData, initialStats }) {
   const [noteLoading, setNoteLoading] = React.useState(false);
 
   // Debounced Search & Filter fetch
-  const fetchLeads = React.useCallback(async () => {
+  const fetchLeads = React.useCallback(async (signal = undefined) => {
     setIsLoading(true);
     try {
       const params = new URLSearchParams();
@@ -92,24 +94,32 @@ export function LeadsClient({ initialData, initialStats }) {
       params.set("sort", sortOrder);
       params.set("limit", "100");
 
-      const res = await fetch(`/api/leads?${params.toString()}`);
-      if (res.ok) {
+      const res = await fetch(`/api/leads?${params.toString()}`, signal ? { signal } : undefined);
+      if (res.ok && !signal?.aborted) {
         const data = await res.json();
         setLeads(data.leads || []);
         if (data.stats) setStats(data.stats);
       }
     } catch (err) {
-      console.error("Failed to fetch leads:", err);
+      if (err?.name !== "AbortError") {
+        console.error("Failed to fetch leads:", err);
+      }
     } finally {
-      setIsLoading(false);
+      if (!signal?.aborted) {
+        setIsLoading(false);
+      }
     }
   }, [search, selectedStatus, selectedPlatform, sortOrder]);
 
   React.useEffect(() => {
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetchLeads();
+      fetchLeads(controller.signal);
     }, 250);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [fetchLeads]);
 
   // Copy phone number helper
@@ -140,6 +150,8 @@ export function LeadsClient({ initialData, initialStats }) {
 
   // Update lead status
   const handleUpdateStatus = async (leadId, newStatus) => {
+    if (updatingLeadId === leadId) return;
+    setUpdatingLeadId(leadId);
     try {
       const res = await fetch(`/api/leads/${leadId}`, {
         method: "PATCH",
@@ -158,6 +170,8 @@ export function LeadsClient({ initialData, initialStats }) {
       }
     } catch (err) {
       console.error("Failed to update status:", err);
+    } finally {
+      setUpdatingLeadId(null);
     }
   };
 
@@ -188,9 +202,11 @@ export function LeadsClient({ initialData, initialStats }) {
 
   // Delete lead
   const handleDeleteLead = async (leadId) => {
+    if (updatingLeadId === leadId) return;
     if (!confirm("Are you sure you want to delete this lead? This action cannot be undone.")) {
       return;
     }
+    setUpdatingLeadId(leadId);
     try {
       const res = await fetch(`/api/leads/${leadId}`, {
         method: "DELETE",
@@ -207,6 +223,8 @@ export function LeadsClient({ initialData, initialStats }) {
       }
     } catch (err) {
       console.error("Failed to delete lead:", err);
+    } finally {
+      setUpdatingLeadId(null);
     }
   };
 
@@ -290,7 +308,9 @@ export function LeadsClient({ initialData, initialStats }) {
   };
 
   const loadHistory = async () => {
+    if (historyLoading) return;
     setIsHistoryModalOpen(true);
+    setHistoryLoading(true);
     try {
       const res = await fetch("/api/leads/export/history");
       if (res.ok) {
@@ -299,6 +319,8 @@ export function LeadsClient({ initialData, initialStats }) {
       }
     } catch (err) {
       console.error("Failed to load history:", err);
+    } finally {
+      setHistoryLoading(false);
     }
   };
 
@@ -314,6 +336,7 @@ export function LeadsClient({ initialData, initialStats }) {
               variant="outline"
               size="sm"
               onClick={loadHistory}
+              disabled={historyLoading}
               className="text-xs h-9 min-h-[44px] sm:min-h-[36px]"
             >
               <History className="size-3.5 mr-1.5" />
@@ -766,7 +789,8 @@ export function LeadsClient({ initialData, initialStats }) {
                 <select
                   value={activeLead.status}
                   onChange={(e) => handleUpdateStatus(activeLead.id, e.target.value)}
-                  className="h-8 rounded border border-input bg-background px-2.5 text-xs font-semibold text-foreground"
+                  disabled={updatingLeadId === activeLead.id}
+                  className="h-8 rounded border border-input bg-background px-2.5 text-xs font-semibold text-foreground disabled:opacity-60"
                 >
                   <option value="new">New</option>
                   <option value="contacted">Contacted</option>
@@ -847,6 +871,7 @@ export function LeadsClient({ initialData, initialStats }) {
                 variant="destructive"
                 size="xs"
                 onClick={() => handleDeleteLead(activeLead.id)}
+                disabled={updatingLeadId === activeLead.id}
                 className="text-xs"
               >
                 <Trash2 className="size-3 mr-1" /> Delete Lead
